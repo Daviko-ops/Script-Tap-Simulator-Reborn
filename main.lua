@@ -72,7 +72,6 @@ local THEME = {
 	input = Color3.fromRGB(45, 28, 32),
 	border = Color3.fromRGB(68, 40, 46),
 	accent = Color3.fromRGB(238, 82, 83),
-	accentDark = Color3.fromRGB(145, 42, 46),
 	text = Color3.fromRGB(245, 240, 242),
 	subText = Color3.fromRGB(170, 150, 155),
 	toggleOff = Color3.fromRGB(72, 65, 68),
@@ -84,7 +83,6 @@ local playersService = game:GetService("Players")
 local replicatedStorage = game:GetService("ReplicatedStorage")
 local userInputService = game:GetService("UserInputService")
 local virtualInputManager = game:GetService("VirtualInputManager")
-local tweenService = game:GetService("TweenService")
 local httpService = game:GetService("HttpService")
 local workspaceService = game:GetService("Workspace")
 local coreGui = game:GetService("CoreGui")
@@ -172,7 +170,7 @@ local function sendWebhook(title, description)
 	})
 end
 
----Scan ReplicatedStorage and GC for game remotes.
+---Scan ReplicatedStorage for game remotes.
 local function scanRemotes()
 	local r = TapSimReborn.remotes
 	for _, obj in ipairs(replicatedStorage:GetDescendants()) do
@@ -392,7 +390,7 @@ local function startLoops()
 
 	spawnLoop(function()
 		while TapSimReborn.running do
-			if TapSimReborn.config.autoHatch and TapSimReborn.config.selectedEgg ~= "" then
+			if TapSimReborn.config.autoHatch and #TapSimReborn.config.selectedEgg > 0 then
 				local mode = TapSimReborn.config.hatchMode == "Triple" and 3 or (TapSimReborn.config.hatchMode == "Max" and 8 or 1)
 				fireRemote(TapSimReborn.remotes.hatch, TapSimReborn.config.selectedEgg, mode)
 				TapSimReborn.stats.eggsOpened = TapSimReborn.stats.eggsOpened + mode
@@ -507,7 +505,7 @@ local function makeDraggable(handle, target)
 	end))
 end
 
----Build modern tabbed hub UI matching reference design.
+---Build modern tabbed hub UI.
 local function buildUI()
 	local parentGui = (gethui and gethui()) or coreGui
 	if parentGui:FindFirstChild(GUI_NAME) then
@@ -587,7 +585,7 @@ local function buildUI()
 	rightArea.BackgroundTransparency = 1
 	rightArea.Parent = mainWin
 
-	-- Header Bar inside Right Area.
+	-- Header Bar.
 	local header = Instance.new("Frame")
 	header.Size = UDim2.new(1, 0, 0, 48)
 	header.BackgroundTransparency = 1
@@ -616,244 +614,560 @@ local function buildUI()
 
 	local hubSub = Instance.new("TextLabel")
 	hubSub.Size = UDim2.new(0, 125, 0, 14)
-	hubSub.Position = UDim2.new(0, 48, 0, .running do
-			if TapSimReborn.config.autoRebirth then
-				fireRemote(TapSimReborn.remotes.rebirth, TapSimReborn.config.rebirthAmount)
-			end
-			task.wait(0.5)
+	hubSub.Position = UDim2.new(0, 48, 0, 24)
+	hubSub.BackgroundTransparency = 1
+	hubSub.Font = Enum.Font.Gotham
+	hubSub.Text = "Tap Simulator Reborn"
+	hubSub.TextColor3 = THEME.subText
+	hubSub.TextSize = 10
+	hubSub.TextXAlignment = Enum.TextXAlignment.Left
+	hubSub.Parent = header
+
+	-- Real-Time Search Box.
+	local searchBox = Instance.new("TextBox")
+	searchBox.Size = UDim2.new(0, 160, 0, 28)
+	searchBox.Position = UDim2.new(0, 175, 0, 10)
+	searchBox.BackgroundColor3 = THEME.input
+	searchBox.Font = Enum.Font.Gotham
+	searchBox.PlaceholderText = "Search..."
+	searchBox.PlaceholderColor3 = THEME.subText
+	searchBox.Text = ""
+	searchBox.TextColor3 = THEME.text
+	searchBox.TextSize = 12
+	searchBox.ClearTextOnFocus = false
+	searchBox.Parent = header
+	round(searchBox, 7)
+	stroke(searchBox, THEME.border)
+	local sPad = Instance.new("UIPadding", searchBox)
+	sPad.PaddingLeft = UDim.new(0, 10)
+
+	-- Player Profile Badge + Window Controls.
+	local pName = Instance.new("TextLabel")
+	pName.Size = UDim2.new(0, 95, 0, 16)
+	pName.Position = UDim2.new(1, -195, 0, 8)
+	pName.BackgroundTransparency = 1
+	pName.Font = Enum.Font.GothamBold
+	pName.Text = localPlayer.DisplayName
+	pName.TextColor3 = THEME.text
+	pName.TextSize = 11
+	pName.TextXAlignment = Enum.TextXAlignment.Right
+	pName.Parent = header
+
+	local pId = Instance.new("TextLabel")
+	pId.Size = UDim2.new(0, 95, 0, 14)
+	pId.Position = UDim2.new(1, -195, 0, 23)
+	pId.BackgroundTransparency = 1
+	pId.Font = Enum.Font.Gotham
+	pId.Text = "ID: " .. tostring(localPlayer.UserId)
+	pId.TextColor3 = THEME.subText
+	pId.TextSize = 9
+	pId.TextXAlignment = Enum.TextXAlignment.Right
+	pId.Parent = header
+
+	local pAvatar = Instance.new("ImageLabel")
+	pAvatar.Size = UDim2.new(0, 28, 0, 28)
+	pAvatar.Position = UDim2.new(1, -94, 0, 10)
+	pAvatar.BackgroundColor3 = THEME.card
+	pAvatar.Parent = header
+	round(pAvatar, 14)
+	task.spawn(function()
+		local ok, thumb = pcall(playersService.GetUserThumbnailAsync, playersService, localPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
+		if ok and thumb then
+			pAvatar.Image = thumb
 		end
 	end)
 
-	spawnLoop(function()
-		while TapSimReborn.running do
-			if TapSimReborn.config.autoHatch and TapSimReborn.config.selectedEgg ~= "" then
-				local mode = TapSimReborn.config.hatchMode == "Triple" and 3 or (TapSimReborn.config.hatchMode == "Max" and 8 or 1)
-				fireRemote(TapSimReborn.remotes.hatch, TapSimReborn.config.selectedEgg, mode)
-			end
-			task.wait(0.25)
-		end
-	end)
+	local statusDot = Instance.new("Frame")
+	statusDot.Size = UDim2.new(0, 8, 0, 8)
+	statusDot.Position = UDim2.new(1, -56, 0, 20)
+	statusDot.BackgroundColor3 = THEME.green
+	statusDot.Parent = header
+	round(statusDot, 4)
 
-	spawnLoop(function()
-		while TapSimReborn.running do
-			if TapSimReborn.config.autoGold then
-				craftPets("Gold")
-			end
-			if TapSimReborn.config.autoDiamond then
-				craftPets("Diamond")
-			end
-			if TapSimReborn.config.autoRainbow then
-				craftPets("Rainbow")
-			end
-			task.wait(1)
-		end
-	end)
-
-	spawnLoop(function()
-		while TapSimReborn.running do
-			if TapSimReborn.config.autoTreasure then
-				local bp = localPlayer:FindFirstChildOfClass("Backpack")
-				local char = localPlayer.Character
-				if bp and char then
-					for _, item in ipairs(bp:GetChildren()) do
-						if item:IsA("Tool") and string.find(string.lower(item.Name), "map") then
-							item.Parent = char
-							break
-						end
-					end
-				end
-
-				local target = findTreasure()
-				local root = getRoot()
-				if target and root then
-					if (root.Position - target.Position).Magnitude > 8 then
-						root.CFrame = target.CFrame + Vector3.new(0, 3, 0)
-						task.wait(0.2)
-					end
-					fireRemote(TapSimReborn.remotes.treasure, target)
-					runDigMinigame()
-				end
-			end
-			if TapSimReborn.config.autoDig then
-				runDigMinigame()
-			end
-			task.wait(0.35)
-		end
-	end)
-end
-
----Build simple draggable UI.
-local function buildUI()
-	local parentGui = (gethui and gethui()) or coreGui
-	if parentGui:FindFirstChild(GUI_NAME) then
-		parentGui[GUI_NAME]:Destroy()
-	end
-
-	screenGui = Instance.new("ScreenGui")
-	screenGui.Name = GUI_NAME
-	screenGui.ResetOnSpawn = false
-	screenGui.Parent = parentGui
-
-	local frame = Instance.new("Frame")
-	frame.Size = UDim2.new(0, 320, 0, 390)
-	frame.Position = UDim2.new(0.5, -160, 0.5, -195)
-	frame.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
-	frame.BorderSizePixel = 0
-	frame.Parent = screenGui
-	Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 8)
-
-	local top = Instance.new("Frame")
-	top.Size = UDim2.new(1, 0, 0, 34)
-	top.BackgroundColor3 = Color3.fromRGB(28, 31, 40)
-	top.BorderSizePixel = 0
-	top.Parent = frame
-	Instance.new("UICorner", top).CornerRadius = UDim.new(0, 8)
-
-	local title = Instance.new("TextLabel")
-	title.Size = UDim2.new(1, -60, 1, 0)
-	title.Position = UDim2.new(0, 10, 0, 0)
-	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBold
-	title.Text = "Potent | Tap Sim Reborn"
-	title.TextColor3 = Color3.fromRGB(240, 240, 245)
-	title.TextSize = 13
-	title.TextXAlignment = Enum.TextXAlignment.Left
-	title.Parent = top
+	local minBtn = Instance.new("TextButton")
+	minBtn.Size = UDim2.new(0, 22, 0, 22)
+	minBtn.Position = UDim2.new(1, -44, 0, 13)
+	minBtn.BackgroundTransparency = 1
+	minBtn.Font = Enum.Font.GothamBold
+	minBtn.Text = "-"
+	minBtn.TextColor3 = THEME.subText
+	minBtn.TextSize = 14
+	minBtn.Parent = header
+	trackConn(minBtn.MouseButton1Click:Connect(function()
+		TapSimReborn.minimized = not TapSimReborn.minimized
+		mainWin.Visible = not TapSimReborn.minimized
+	end))
 
 	local closeBtn = Instance.new("TextButton")
-	closeBtn.Size = UDim2.new(0, 26, 0, 26)
-	closeBtn.Position = UDim2.new(1, -30, 0, 4)
-	closeBtn.BackgroundColor3 = Color3.fromRGB(190, 55, 65)
+	closeBtn.Size = UDim2.new(0, 22, 0, 22)
+	closeBtn.Position = UDim2.new(1, -22, 0, 13)
+	closeBtn.BackgroundTransparency = 1
 	closeBtn.Font = Enum.Font.GothamBold
 	closeBtn.Text = "X"
-	closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	closeBtn.TextColor3 = THEME.subText
 	closeBtn.TextSize = 12
-	closeBtn.Parent = top
-	Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+	closeBtn.Parent = header
 	trackConn(closeBtn.MouseButton1Click:Connect(function()
 		TapSimReborn.detach()
 	end))
 
-	local dragging, dragStart, startPos = false, nil, nil
-	trackConn(top.InputBegan:Connect(function(inp)
-		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-			dragging, dragStart, startPos = true, inp.Position, frame.Position
-		end
-	end))
-	trackConn(userInputService.InputChanged:Connect(function(inp)
-		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-			local d = inp.Position - dragStart
-			frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
-		end
-	end))
-	trackConn(userInputService.InputEnded:Connect(function(inp)
-		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-			dragging = false
-		end
-	end))
+	-- Active Section Badge.
+	local activeBadge = Instance.new("TextLabel")
+	activeBadge.Size = UDim2.new(0, 84, 0, 24)
+	activeBadge.Position = UDim2.new(0, 12, 0, 50)
+	activeBadge.BackgroundColor3 = THEME.accent
+	activeBadge.Font = Enum.Font.GothamBold
+	activeBadge.Text = TapSimReborn.activeTab
+	activeBadge.TextColor3 = THEME.text
+	activeBadge.TextSize = 11
+	activeBadge.Parent = rightArea
+	round(activeBadge, 6)
 
-	local scroll = Instance.new("ScrollingFrame")
-	scroll.Size = UDim2.new(1, -14, 1, -44)
-	scroll.Position = UDim2.new(0, 7, 0, 39)
-	scroll.BackgroundTransparency = 1
-	scroll.BorderSizePixel = 0
-	scroll.ScrollBarThickness = 4
-	scroll.Parent = frame
+	-- Tab Pages Container.
+	local pagesHolder = Instance.new("Frame")
+	pagesHolder.Size = UDim2.new(1, -24, 1, -84)
+	pagesHolder.Position = UDim2.new(0, 12, 0, 80)
+	pagesHolder.BackgroundTransparency = 1
+	pagesHolder.Parent = rightArea
 
-	local layout = Instance.new("UIListLayout", scroll)
-	layout.Padding = UDim.new(0, 5)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	local pages = {}
+	local tabButtons = {}
 
-	local order = 0
-	local function addHeader(text)
-		order = order + 1
+	local function selectTab(tabName)
+		TapSimReborn.activeTab = tabName
+		activeBadge.Text = tabName
+		for name, page in pairs(pages) do
+			page.Visible = (name == tabName)
+		end
+		for name, btn in pairs(tabButtons) do
+			local active = (name == tabName)
+			btn.BackgroundColor3 = active and THEME.input or THEME.topBar
+			btn.TextColor3 = active and THEME.text or THEME.subText
+		end
+	end
+
+	for _, tabName in ipairs(TABS) do
+		local tBtn = Instance.new("TextButton")
+		tBtn.Size = UDim2.new(0, 66, 0, 26)
+		tBtn.BackgroundColor3 = THEME.topBar
+		tBtn.Font = Enum.Font.GothamSemibold
+		tBtn.Text = tabName
+		tBtn.TextColor3 = THEME.subText
+		tBtn.TextSize = 11
+		tBtn.Parent = tabScroll
+		round(tBtn, 6)
+		tabButtons[tabName] = tBtn
+		trackConn(tBtn.MouseButton1Click:Connect(function()
+			selectTab(tabName)
+		end))
+
+		local page = Instance.new("ScrollingFrame")
+		page.Name = tabName .. "_Page"
+		page.Size = UDim2.new(1, 0, 1, 0)
+		page.BackgroundTransparency = 1
+		page.BorderSizePixel = 0
+		page.ScrollBarThickness = 3
+		page.CanvasSize = UDim2.new(0, 0, 0, 420)
+		page.Visible = false
+		page.Parent = pagesHolder
+		pages[tabName] = page
+
+		local leftCol = Instance.new("Frame")
+		leftCol.Name = "LeftCol"
+		leftCol.Size = UDim2.new(0.49, 0, 1, 0)
+		leftCol.BackgroundTransparency = 1
+		leftCol.Parent = page
+		local lLayout = Instance.new("UIListLayout", leftCol)
+		lLayout.Padding = UDim.new(0, 8)
+
+		local rightCol = Instance.new("Frame")
+		rightCol.Name = "RightCol"
+		rightCol.Size = UDim2.new(0.49, 0, 1, 0)
+		rightCol.Position = UDim2.new(0.51, 0, 0, 0)
+		rightCol.BackgroundTransparency = 1
+		rightCol.Parent = page
+		local rLayout = Instance.new("UIListLayout", rightCol)
+		rLayout.Padding = UDim.new(0, 8)
+	end
+
+	---Create a rounded dark card with red vertical accent bar.
+	local function createCard(tabName, column, cardTitle)
+		local parentCol = pages[tabName]:FindFirstChild(column == "Right" and "RightCol" or "LeftCol")
+		local card = Instance.new("Frame")
+		card.Size = UDim2.new(1, 0, 0, 44)
+		card.AutomaticSize = Enum.AutomaticSize.Y
+		card.BackgroundColor3 = THEME.card
+		card.BorderSizePixel = 0
+		card.Parent = parentCol
+		round(card, 8)
+		stroke(card, THEME.border)
+
+		local cPad = Instance.new("UIPadding", card)
+		cPad.PaddingTop = UDim.new(0, 10)
+		cPad.PaddingBottom = UDim.new(0, 10)
+		cPad.PaddingLeft = UDim.new(0, 10)
+		cPad.PaddingRight = UDim.new(0, 10)
+
+		local cList = Instance.new("UIListLayout", card)
+		cList.Padding = UDim.new(0, 8)
+		cList.SortOrder = Enum.SortOrder.LayoutOrder
+
+		local titleRow = Instance.new("Frame")
+		titleRow.Size = UDim2.new(1, 0, 0, 18)
+		titleRow.BackgroundTransparency = 1
+		titleRow.Parent = card
+
+		local bar = Instance.new("Frame")
+		bar.Size = UDim2.new(0, 3, 0, 14)
+		bar.Position = UDim2.new(0, 0, 0, 2)
+		bar.BackgroundColor3 = THEME.accent
+		bar.BorderSizePixel = 0
+		bar.Parent = titleRow
+		round(bar, 2)
+
 		local lbl = Instance.new("TextLabel")
-		lbl.LayoutOrder = order
-		lbl.Size = UDim2.new(1, -4, 0, 20)
+		lbl.Size = UDim2.new(1, -10, 1, 0)
+		lbl.Position = UDim2.new(0, 9, 0, 0)
 		lbl.BackgroundTransparency = 1
 		lbl.Font = Enum.Font.GothamBold
-		lbl.Text = text
-		lbl.TextColor3 = Color3.fromRGB(130, 170, 255)
+		lbl.Text = cardTitle
+		lbl.TextColor3 = THEME.text
+		lbl.TextSize = 12
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = titleRow
+
+		return card
+	end
+
+	---Add modern pill toggle switch to card.
+	local function addToggle(card, tabName, labelText, configKey)
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, 0, 0, 24)
+		row.BackgroundTransparency = 1
+		row.Parent = card
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(1, -46, 1, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = Enum.Font.Gotham
+		lbl.Text = labelText
+		lbl.TextColor3 = THEME.text
 		lbl.TextSize = 11
 		lbl.TextXAlignment = Enum.TextXAlignment.Left
-		lbl.Parent = scroll
-	end
+		lbl.Parent = row
 
-	local function addToggle(text, key)
-		order = order + 1
-		local btn = Instance.new("TextButton")
-		btn.LayoutOrder = order
-		btn.Size = UDim2.new(1, -4, 0, 30)
-		btn.BackgroundColor3 = Color3.fromRGB(32, 36, 46)
-		btn.Font = Enum.Font.GothamSemibold
-		btn.TextSize = 12
-		btn.TextXAlignment = Enum.TextXAlignment.Left
-		btn.Parent = scroll
-		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-		Instance.new("UIPadding", btn).PaddingLeft = UDim.new(0, 8)
+		local pill = Instance.new("TextButton")
+		pill.Size = UDim2.new(0, 38, 0, 20)
+		pill.Position = UDim2.new(1, -38, 0.5, -10)
+		pill.BackgroundColor3 = THEME.toggleOff
+		pill.Text = ""
+		pill.Parent = row
+		round(pill, 10)
+
+		local knob = Instance.new("Frame")
+		knob.Size = UDim2.new(0, 14, 0, 14)
+		knob.Position = UDim2.new(0, 3, 0.5, -7)
+		knob.BackgroundColor3 = Color3.fromRGB(245, 245, 245)
+		knob.Parent = pill
+		round(knob, 7)
 
 		local function sync()
-			local on = TapSimReborn.config[key]
-			btn.Text = text .. ": " .. (on and "ON" or "OFF")
-			btn.TextColor3 = on and Color3.fromRGB(110, 235, 145) or Color3.fromRGB(210, 215, 225)
+			local on = TapSimReborn.config[configKey]
+			pill.BackgroundColor3 = on and THEME.accent or THEME.toggleOff
+			knob.Position = on and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
 		end
 		sync()
-		trackConn(btn.MouseButton1Click:Connect(function()
-			TapSimReborn.config[key] = not TapSimReborn.config[key]
+
+		trackConn(pill.MouseButton1Click:Connect(function()
+			TapSimReborn.config[configKey] = not TapSimReborn.config[configKey]
 			sync()
 		end))
+
+		table.insert(TapSimReborn.searchItems, { tab = tabName, row = row, text = string.lower(labelText) })
 	end
 
-	local function addCycle(text, key, opts)
-		order = order + 1
-		local btn = Instance.new("TextButton")
-		btn.LayoutOrder = order
-		btn.Size = UDim2.new(1, -4, 0, 30)
-		btn.BackgroundColor3 = Color3.fromRGB(32, 36, 46)
-		btn.Font = Enum.Font.GothamSemibold
-		btn.TextColor3 = Color3.fromRGB(220, 225, 235)
-		btn.TextSize = 12
-		btn.TextXAlignment = Enum.TextXAlignment.Left
-		btn.Parent = scroll
-		Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-		Instance.new("UIPadding", btn).PaddingLeft = UDim.new(0, 8)
+	---Add dropdown/cycle selector row to card.
+	local function addDropdown(card, tabName, labelText, configKey, options)
+		local box = Instance.new("TextButton")
+		box.Size = UDim2.new(1, 0, 0, 28)
+		box.BackgroundColor3 = THEME.input
+		box.Text = ""
+		box.Parent = card
+		round(box, 6)
+		stroke(box, THEME.border)
+
+		local leftLbl = Instance.new("TextLabel")
+		leftLbl.Size = UDim2.new(0.5, 0, 1, 0)
+		leftLbl.Position = UDim2.new(0, 8, 0, 0)
+		leftLbl.BackgroundTransparency = 1
+		leftLbl.Font = Enum.Font.Gotham
+		leftLbl.Text = labelText
+		leftLbl.TextColor3 = THEME.subText
+		leftLbl.TextSize = 11
+		leftLbl.TextXAlignment = Enum.TextXAlignment.Left
+		leftLbl.Parent = box
+
+		local valLbl = Instance.new("TextLabel")
+		valLbl.Size = UDim2.new(0.5, -10, 1, 0)
+		valLbl.Position = UDim2.new(0.5, 0, 0, 0)
+		valLbl.BackgroundTransparency = 1
+		valLbl.Font = Enum.Font.GothamBold
+		valLbl.TextColor3 = THEME.accent
+		valLbl.TextSize = 11
+		valLbl.TextXAlignment = Enum.TextXAlignment.Right
+		valLbl.Parent = box
 
 		local idx = 1
 		local function sync()
-			if #opts == 0 then
-				btn.Text = text .. ": None"
+			if #options == 0 then
+				valLbl.Text = "None v"
 				return
 			end
-			TapSimReborn.config[key] = opts[idx]
-			btn.Text = text .. ": " .. tostring(opts[idx])
+			TapSimReborn.config[configKey] = options[idx]
+			valLbl.Text = tostring(options[idx]) .. " v"
 		end
 		sync()
-		trackConn(btn.MouseButton1Click:Connect(function()
-			if #opts > 0 then
-				idx = (idx % #opts) + 1
+
+		trackConn(box.MouseButton1Click:Connect(function()
+			if #options > 0 then
+				idx = (idx % #options) + 1
 				sync()
 			end
 		end))
+
+		table.insert(TapSimReborn.searchItems, { tab = tabName, row = box, text = string.lower(labelText) })
 	end
 
-	addHeader("MAIN FARM")
-	addToggle("Auto Tap", "autoTap")
-	addToggle("Auto Rebirth", "autoRebirth")
-	addCycle("Rebirth Amount", "rebirthAmount", { 1, 5, 15, 50, 100, 500, 1000 })
+	---Add numeric slider row to card.
+	local function addSlider(card, tabName, labelText, configKey, minVal, maxVal, step)
+		local holder = Instance.new("Frame")
+		holder.Size = UDim2.new(1, 0, 0, 38)
+		holder.BackgroundTransparency = 1
+		holder.Parent = card
 
-	addHeader("EGGS & PETS")
-	addToggle("Auto Hatch Egg", "autoHatch")
-	addCycle("Target Egg", "selectedEgg", getEggs())
-	addCycle("Hatch Mode", "hatchMode", { "Single", "Triple", "Max" })
-	addToggle("Auto Craft Gold", "autoGold")
-	addToggle("Auto Craft Diamond", "autoDiamond")
-	addToggle("Auto Craft Rainbow", "autoRainbow")
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(0.7, 0, 0, 16)
+		lbl.BackgroundTransparency = 1
+		lbl.Font = Enum.Font.Gotham
+		lbl.Text = labelText
+		lbl.TextColor3 = THEME.text
+		lbl.TextSize = 11
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = holder
 
-	addHeader("THANKSGIVING EVENT")
-	addToggle("Auto Find & TP Treasure", "autoTreasure")
-	addToggle("Auto Digging Minigame", "autoDig")
+		local badge = Instance.new("TextLabel")
+		badge.Size = UDim2.new(0, 44, 0, 18)
+		badge.Position = UDim2.new(1, -44, 0, 0)
+		badge.BackgroundColor3 = THEME.input
+		badge.Font = Enum.Font.GothamBold
+		badge.Text = tostring(TapSimReborn.config[configKey])
+		badge.TextColor3 = THEME.accent
+		badge.TextSize = 10
+		badge.Parent = holder
+		round(badge, 4)
 
-	scroll.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 14)
+		local track = Instance.new("TextButton")
+		track.Size = UDim2.new(1, 0, 0, 6)
+		track.Position = UDim2.new(0, 0, 0, 26)
+		track.BackgroundColor3 = THEME.input
+		track.Text = ""
+		track.Parent = holder
+		round(track, 3)
+
+		local fill = Instance.new("Frame")
+		fill.Size = UDim2.new(0.5, 0, 1, 0)
+		fill.BackgroundColor3 = THEME.accent
+		fill.BorderSizePixel = 0
+		fill.Parent = track
+		round(fill, 3)
+
+		local function setFromAlpha(alpha)
+			alpha = math.clamp(alpha, 0, 1)
+			local raw = minVal + (maxVal - minVal) * alpha
+			local snapped = math.floor((raw / step) + 0.5) * step
+			snapped = tonumber(string.format("%.2f", snapped))
+			TapSimReborn.config[configKey] = snapped
+			fill.Size = UDim2.new(alpha, 0, 1, 0)
+			badge.Text = tostring(snapped)
+		end
+
+		local initAlpha = (TapSimReborn.config[configKey] - minVal) / (maxVal - minVal)
+		fill.Size = UDim2.new(math.clamp(initAlpha, 0, 1), 0, 1, 0)
+
+		trackConn(track.MouseButton1Click:Connect(function()
+			local mouseX = userInputService:GetMouseLocation().X
+			local rel = (mouseX - track.AbsolutePosition.X) / math.max(1, track.AbsoluteSize.X)
+			setFromAlpha(rel)
+		end))
+
+		table.insert(TapSimReborn.searchItems, { tab = tabName, row = holder, text = string.lower(labelText) })
+	end
+
+	---Add action button to card.
+	local function addButton(card, labelText, callback)
+		local btn = Instance.new("TextButton")
+		btn.Size = UDim2.new(1, 0, 0, 28)
+		btn.BackgroundColor3 = THEME.input
+		btn.Font = Enum.Font.GothamBold
+		btn.Text = labelText
+		btn.TextColor3 = THEME.text
+		btn.TextSize = 11
+		btn.Parent = card
+		round(btn, 6)
+		stroke(btn, THEME.border)
+		trackConn(btn.MouseButton1Click:Connect(callback))
+	end
+
+	-- POPULATE TABS --
+	local mainQuick = createCard("Main", "Left", "Quick Controls")
+	addToggle(mainQuick, "Main", "Auto Tap", "autoTap")
+	addToggle(mainQuick, "Main", "Auto Rebirth", "autoRebirth")
+	addToggle(mainQuick, "Main", "Auto Hatch Egg", "autoHatch")
+	addToggle(mainQuick, "Main", "Auto Thanksgiving Treasure", "autoTreasure")
+
+	local mainInfo = createCard("Main", "Right", "Session Info")
+	local infoLbl = Instance.new("TextLabel")
+	infoLbl.Size = UDim2.new(1, 0, 0, 75)
+	infoLbl.BackgroundTransparency = 1
+	infoLbl.Font = Enum.Font.Gotham
+	infoLbl.Text = "Status: Active & Ready\nUse top tabs or Search bar to filter features quickly.\nAll remotes scanned automatically."
+	infoLbl.TextColor3 = THEME.subText
+	infoLbl.TextSize = 11
+	infoLbl.TextWrapped = true
+	infoLbl.TextXAlignment = Enum.TextXAlignment.Left
+	infoLbl.Parent = mainInfo
+
+	local tapCard = createCard("Farm", "Left", "Tap")
+	addToggle(tapCard, "Farm", "Auto Tap", "autoTap")
+	addSlider(tapCard, "Farm", "Tap Delay (s)", "tapDelay", 0.01, 0.5, 0.01)
+
+	local rebirthCard = createCard("Farm", "Left", "Rebirth")
+	addToggle(rebirthCard, "Farm", "Auto Rebirth", "autoRebirth")
+	addDropdown(rebirthCard, "Farm", "Rebirth Amount", "rebirthAmount", { 1, 5, 15, 50, 100, 500, 1000 })
+
+	local hatchCard = createCard("Farm", "Right", "Hatch")
+	addToggle(hatchCard, "Farm", "Auto Hatch", "autoHatch")
+	addDropdown(hatchCard, "Farm", "Egg", "selectedEgg", getEggs())
+	addDropdown(hatchCard, "Farm", "Hatch Mode", "hatchMode", { "Single", "Triple", "Max" })
+
+	local equipCard = createCard("Pets", "Left", "Equip")
+	addToggle(equipCard, "Pets", "Auto Equip Best", "autoEquipBest")
+
+	local deleteCard = createCard("Pets", "Right", "Delete Junk")
+	addToggle(deleteCard, "Pets", "Auto Delete Junk", "autoDeleteJunk")
+	addDropdown(deleteCard, "Pets", "Rarities to delete", "deleteRarity", { "Common", "Common, Rare", "Common, Rare, Epic" })
+
+	local goldCard = createCard("Machines", "Left", "Golden Machine")
+	addToggle(goldCard, "Machines", "Auto Golden", "autoGold")
+	addSlider(goldCard, "Machines", "Copies per craft", "craftCopies", 1, 6, 1)
+	addButton(goldCard, "Craft Gold Now", function()
+		craftPets("Gold")
+	end)
+
+	local diamondCard = createCard("Machines", "Right", "Diamond & Rainbow")
+	addToggle(diamondCard, "Machines", "Auto Diamond", "autoDiamond")
+	addToggle(diamondCard, "Machines", "Auto Rainbow", "autoRainbow")
+	addButton(diamondCard, "Craft Diamond Now", function()
+		craftPets("Diamond")
+	end)
+
+	local tgCard = createCard("Events", "Left", "Thanksgiving Treasure Hunt")
+	addToggle(tgCard, "Events", "Auto Find & TP Treasure", "autoTreasure")
+	addToggle(tgCard, "Events", "Auto Digging Minigame", "autoDig")
+	addButton(tgCard, "Teleport Nearest Treasure", function()
+		local t = findTreasure()
+		local r = getRoot()
+		if t and r then
+			r.CFrame = t.CFrame + Vector3.new(0, 3, 0)
+		end
+	end)
+
+	local digCard = createCard("Minigames", "Left", "Dig Site & Excavation")
+	addToggle(digCard, "Minigames", "Auto Dig", "autoDig")
+	addButton(digCard, "Trigger Dig Action Once", runDigMinigame)
+
+	local skillCard = createCard("Upgrades", "Left", "Skill Tree & Unlocks")
+	addToggle(skillCard, "Upgrades", "Auto Skill Tree", "autoSkillTree")
+	addToggle(skillCard, "Upgrades", "Auto Unlock Zones", "autoUnlockZones")
+
+	local gemCard = createCard("Upgrades", "Right", "Gem Upgrades")
+	addToggle(gemCard, "Upgrades", "Auto Gem Upgrades", "autoGemUpgrades")
+
+	local claimCard = createCard("Rewards", "Left", "Claims")
+	addToggle(claimCard, "Rewards", "Auto Claim Quests", "autoClaimQuests")
+	addToggle(claimCard, "Rewards", "Auto Offline Rewards", "autoOfflineRewards")
+	addToggle(claimCard, "Rewards", "Auto Open Gifts", "autoOpenGifts")
+
+	local progCard = createCard("Stats", "Left", "Session Progress")
+	local statLbl = Instance.new("TextLabel")
+	statLbl.Size = UDim2.new(1, 0, 0, 95)
+	statLbl.BackgroundTransparency = 1
+	statLbl.Font = Enum.Font.Gotham
+	statLbl.TextColor3 = THEME.subText
+	statLbl.TextSize = 11
+	statLbl.TextXAlignment = Enum.TextXAlignment.Left
+	statLbl.TextYAlignment = Enum.TextYAlignment.Top
+	statLbl.Parent = progCard
+
+	spawnLoop(function()
+		while TapSimReborn.running do
+			local s = TapSimReborn.stats
+			local mins = math.floor((os.time() - s.startTime) / 60)
+			statLbl.Text = string.format("Taps Done: %d\nEggs Opened: %d\nPets Crafted: %d\nTreasures Found: %d\nSession Time: %d min", s.tapsDone, s.eggsOpened, s.craftsDone, s.treasuresFound, mins)
+			task.wait(1)
+		end
+	end)
+
+	local whCard = createCard("Webhook", "Left", "Discord Webhook")
+	addToggle(whCard, "Webhook", "Post to Discord", "webhookEnabled")
+	addToggle(whCard, "Webhook", "Hide my username", "hideUsername")
+	addSlider(whCard, "Webhook", "Report every (min)", "webhookInterval", 5, 60, 5)
+
+	local urlInput = Instance.new("TextBox")
+	urlInput.Size = UDim2.new(1, 0, 0, 28)
+	urlInput.BackgroundColor3 = THEME.input
+	urlInput.PlaceholderText = "https://discord.com/api/webhooks/..."
+	urlInput.PlaceholderColor3 = THEME.subText
+	urlInput.Text = ""
+	urlInput.TextColor3 = THEME.text
+	urlInput.TextSize = 10
+	urlInput.ClearTextOnFocus = false
+	urlInput.Parent = whCard
+	round(urlInput, 6)
+	trackConn(urlInput.FocusLost:Connect(function()
+		TapSimReborn.config.webhookUrl = urlInput.Text
+	end))
+
+	addButton(whCard, "Send test", function()
+		TapSimReborn.config.webhookUrl = urlInput.Text
+		sendWebhook("Webhook Test", "PotentHub connected successfully!")
+	end)
+
+	-- Real-Time Search Filter Logic.
+	trackConn(searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+		local q = string.lower(searchBox.Text)
+		if q == "" then
+			for _, item in ipairs(TapSimReborn.searchItems) do
+				item.row.Visible = true
+			end
+			selectTab(TapSimReborn.activeTab)
+			return
+		end
+
+		local firstMatchTab = nil
+		for _, item in ipairs(TapSimReborn.searchItems) do
+			local matched = string.find(item.text, q, 1, true) and true or false
+			item.row.Visible = matched
+			if matched and not firstMatchTab then
+				firstMatchTab = item.tab
+			end
+		end
+		if firstMatchTab then
+			selectTab(firstMatchTab)
+		end
+	end))
+
+	selectTab("Farm")
 end
 
 ---Initialize script.
@@ -893,4 +1207,4 @@ local function onInitializeError(err)
 end
 
 shared.TapSimReborn = TapSimReborn
-xpcall(TapSimReborn.init, onInitializeError)
+xpcall(TapSimReborn.init, onInitializeError
