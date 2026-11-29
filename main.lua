@@ -43,13 +43,10 @@ local TapSimReborn = {
 
 -- Constants.
 local GUI_NAME = "Potent_TapSimReborn"
-local TIER_ORDER = { "Gold", "Diamond", "Rainbow" }
 
 -- Services.
 local playersService = game:GetService("Players")
 local replicatedStorage = game:GetService("ReplicatedStorage")
-local runService = game:GetService("RunService")
-local tweenService = game:GetService("TweenService")
 local userInputService = game:GetService("UserInputService")
 local virtualInputManager = game:GetService("VirtualInputManager")
 local workspaceService = game:GetService("Workspace")
@@ -100,7 +97,7 @@ local function scanGameRemotes()
 		for _, obj in ipairs(getgc(true)) do
 			if typeof(obj) == "table" then
 				for key, val in pairs(obj) do
-					if typeof(key) == "string" and (typeof(val) == "Instance") and (val:IsA("RemoteEvent") or val:IsA("RemoteFunction")) then
+					if typeof(key) == "string" and typeof(val) == "Instance" and (val:IsA("RemoteEvent") or val:IsA("RemoteFunction")) then
 						local lowerKey = string.lower(key)
 						if not TapSimReborn.remotes.tap and (string.find(lowerKey, "tap") or string.find(lowerKey, "click")) then
 							TapSimReborn.remotes.tap = val
@@ -122,7 +119,6 @@ end
 
 ---Invoke or fire a resolved remote safely.
 ---@param remote Instance
----@param ... any
 local function dispatchRemote(remote, ...)
 	if not remote then
 		return
@@ -144,7 +140,7 @@ local function getRootPart()
 	return character:FindFirstChild("HumanoidRootPart")
 end
 
----Teleport character root smoothly or directly to target CFrame.
+---Teleport character root directly to target CFrame.
 ---@param targetCFrame CFrame
 local function teleportTo(targetCFrame)
 	local root = getRootPart()
@@ -221,7 +217,6 @@ end
 ---Locate active Thanksgiving treasure markers, map targets, or buried chest spots across all worlds.
 ---@return BasePart?
 local function findActiveTreasureTarget()
-	-- Check PlayerGui / Workspace for treasure map indicators, beams, waypoints, or buried mounds.
 	for _, obj in ipairs(workspaceService:GetDescendants()) do
 		local lowerName = string.lower(obj.Name)
 		if string.find(lowerName, "treasure") or string.find(lowerName, "digspot") or string.find(lowerName, "buried") or string.find(lowerName, "thanksgiving") or string.find(lowerName, "xmark") then
@@ -247,7 +242,7 @@ local function findActiveTreasureTarget()
 		end
 	end
 
-	-- Inspect equipped Treasure Map tool attributes for target world/coordinates.
+	-- Inspect equipped Treasure Map tool attributes for target coordinates.
 	local character = localPlayer.Character
 	local backpack = localPlayer:FindFirstChildOfClass("Backpack")
 	local containers = { character, backpack }
@@ -276,14 +271,12 @@ local function performDigMinigame()
 		return
 	end
 
-	-- Fire dig remote if exposed.
 	if TapSimReborn.remotes.dig then
 		dispatchRemote(TapSimReborn.remotes.dig)
 		dispatchRemote(TapSimReborn.remotes.dig, "Dig")
 		dispatchRemote(TapSimReborn.remotes.dig, true)
 	end
 
-	-- Trigger nearby ProximityPrompts or ClickDetectors.
 	local root = getRootPart()
 	if root then
 		for _, desc in ipairs(workspaceService:GetDescendants()) do
@@ -305,7 +298,6 @@ local function performDigMinigame()
 		end
 	end
 
-	-- Detect active digging minigame GUI (slider/bar timing or rapid mash button).
 	for _, gui in ipairs(playerGui:GetChildren()) do
 		if gui:IsA("ScreenGui") and gui.Enabled then
 			local lowerGui = string.lower(gui.Name)
@@ -329,7 +321,6 @@ local function performDigMinigame()
 					end
 				end
 
-				-- Trigger input when timing bar cursor overlaps target zone, or click directly if mash-based.
 				if cursor and targetZone then
 					local cPos = cursor.AbsolutePosition
 					local cSize = cursor.AbsoluteSize
@@ -355,7 +346,6 @@ end
 
 ---Start all background automation loops.
 local function startAutomationLoops()
-	-- Auto Tap loop.
 	spawnTracked(function()
 		while TapSimReborn.running do
 			if TapSimReborn.config.autoTap then
@@ -370,7 +360,6 @@ local function startAutomationLoops()
 		end
 	end)
 
-	-- Auto Rebirth loop.
 	spawnTracked(function()
 		while TapSimReborn.running do
 			if TapSimReborn.config.autoRebirth and TapSimReborn.remotes.rebirth then
@@ -380,7 +369,6 @@ local function startAutomationLoops()
 		end
 	end)
 
-	-- Auto Hatch loop.
 	spawnTracked(function()
 		while TapSimReborn.running do
 			if TapSimReborn.config.autoHatch and TapSimReborn.remotes.hatch and TapSimReborn.config.selectedEgg ~= "" then
@@ -391,7 +379,6 @@ local function startAutomationLoops()
 		end
 	end)
 
-	-- Auto Pet Evolution (Gold / Diamond / Rainbow) loop.
 	spawnTracked(function()
 		while TapSimReborn.running do
 			if TapSimReborn.config.autoGold then
@@ -407,11 +394,9 @@ local function startAutomationLoops()
 		end
 	end)
 
-	-- Auto Thanksgiving Treasure Hunt + Digging Minigame loop.
 	spawnTracked(function()
 		while TapSimReborn.running do
 			if TapSimReborn.config.autoTreasure then
-				-- Equip Treasure Map if inside Backpack.
 				local backpack = localPlayer:FindFirstChildOfClass("Backpack")
 				local character = localPlayer.Character
 				if backpack and character then
@@ -448,7 +433,8 @@ end
 
 ---Build lightweight standalone ScreenGui interface.
 local function buildInterface()
-	local existing = coreGui:FindFirstChild(GUI_NAME)
+	local guiParent = (gethui and gethui()) or coreGui
+	local existing = guiParent:FindFirstChild(GUI_NAME)
 	if existing then
 		existing:Destroy()
 	end
@@ -457,7 +443,7 @@ local function buildInterface()
 	screenGui.Name = GUI_NAME
 	screenGui.ResetOnSpawn = false
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	screenGui.Parent = coreGui
+	screenGui.Parent = guiParent
 
 	local mainFrame = Instance.new("Frame")
 	mainFrame.Name = "MainFrame"
@@ -511,7 +497,6 @@ local function buildInterface()
 		TapSimReborn.detach()
 	end))
 
-	-- Dragging logic for top bar.
 	local dragging = false
 	local dragStart = nil
 	local startPos = nil
@@ -539,42 +524,4 @@ local function buildInterface()
 
 	local scrollFrame = Instance.new("ScrollingFrame")
 	scrollFrame.Size = UDim2.new(1, -16, 1, -48)
-	scrollFrame.Position = UDim2.new(0, 8, 0, 42)
-	scrollFrame.BackgroundTransparency = 1
-	scrollFrame.BorderSizePixel = 0
-	scrollFrame.ScrollBarThickness = 4
-	scrollFrame.CanvasSize = UDim2.new(0, 0, 0, 480)
-	scrollFrame.Parent = mainFrame
-
-	local listLayout = Instance.new("UIListLayout")
-	listLayout.Padding = UDim.new(0, 6)
-	listLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	listLayout.Parent = scrollFrame
-
-	local orderCounter = 0
-
-	---Create a section header in the UI list.
-	---@param text string
-	local function addSection(text)
-		orderCounter += 1
-		local label = Instance.new("TextLabel")
-		label.LayoutOrder = orderCounter
-		label.Size = UDim2.new(1, -6, 0, 22)
-		label.BackgroundTransparency = 1
-		label.Font = Enum.Font.GothamBold
-		label.Text = text
-		label.TextColor3 = Color3.fromRGB(130, 170, 255)
-		label.TextSize = 12
-		label.TextXAlignment = Enum.TextXAlignment.Left
-		label.Parent = scrollFrame
-	end
-
-	---Create a toggle button bound to TapSimReborn.config.
-	---@param labelText string
-	---@param configKey string
-	local function addToggle(labelText, configKey)
-		orderCounter += 1
-		local btn = Instance.new("TextButton")
-		btn.LayoutOrder = orderCounter
-		btn.Size = UDim2.new(1, -6, 0, 32)
-		btn.
+	scrollFrame.Position = UDim2.new(0
