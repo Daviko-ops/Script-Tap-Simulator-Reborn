@@ -9,32 +9,83 @@ getfenv().PP_SCRAMBLE_RE_NUM = function(...) return ... end
 
 local TapSimReborn = {
 	running = false,
+	minimized = false,
+	activeTab = "Farm",
 	connections = {},
 	threads = {},
-	remotes = { tap = nil, rebirth = nil, hatch = nil, craft = nil, dig = nil, treasure = nil },
+	searchItems = {},
+	remotes = {
+		tap = nil,
+		rebirth = nil,
+		hatch = nil,
+		craft = nil,
+		dig = nil,
+		treasure = nil,
+		upgrade = nil,
+		reward = nil
+	},
+	stats = {
+		startTime = os.time(),
+		tapsDone = 0,
+		eggsOpened = 0,
+		craftsDone = 0,
+		treasuresFound = 0
+	},
 	config = {
+		bannerAsset = "rbxassetid://13321848320",
 		autoTap = false,
+		tapDelay = 0.05,
 		autoRebirth = false,
 		rebirthAmount = 1,
 		autoHatch = false,
 		selectedEgg = "",
 		hatchMode = "Single",
+		autoEquipBest = false,
+		autoDeleteJunk = false,
+		deleteRarity = "Common, Rare",
 		autoGold = false,
 		autoDiamond = false,
 		autoRainbow = false,
+		craftCopies = 5,
 		autoTreasure = false,
-		autoDig = false
+		autoDig = false,
+		autoSkillTree = false,
+		autoGemUpgrades = false,
+		autoUnlockZones = false,
+		autoClaimQuests = false,
+		autoOfflineRewards = false,
+		autoOpenGifts = false,
+		webhookEnabled = false,
+		webhookUrl = "",
+		webhookInterval = 30,
+		hideUsername = false
 	}
 }
 
 -- Constants.
-local GUI_NAME = "Potent_TapSimReborn"
+local GUI_NAME = "PotentHub_TapSimReborn"
+local TABS = { "Main", "Farm", "Pets", "Machines", "Events", "Minigames", "Upgrades", "Rewards", "Stats", "Webhook" }
+local THEME = {
+	bg = Color3.fromRGB(24, 15, 17),
+	topBar = Color3.fromRGB(28, 18, 20),
+	card = Color3.fromRGB(34, 21, 24),
+	input = Color3.fromRGB(45, 28, 32),
+	border = Color3.fromRGB(68, 40, 46),
+	accent = Color3.fromRGB(238, 82, 83),
+	accentDark = Color3.fromRGB(145, 42, 46),
+	text = Color3.fromRGB(245, 240, 242),
+	subText = Color3.fromRGB(170, 150, 155),
+	toggleOff = Color3.fromRGB(72, 65, 68),
+	green = Color3.fromRGB(68, 214, 124)
+}
 
 -- Services.
 local playersService = game:GetService("Players")
 local replicatedStorage = game:GetService("ReplicatedStorage")
 local userInputService = game:GetService("UserInputService")
 local virtualInputManager = game:GetService("VirtualInputManager")
+local tweenService = game:GetService("TweenService")
+local httpService = game:GetService("HttpService")
 local workspaceService = game:GetService("Workspace")
 local coreGui = game:GetService("CoreGui")
 
@@ -42,19 +93,41 @@ local coreGui = game:GetService("CoreGui")
 local localPlayer = playersService.LocalPlayer
 local screenGui = nil
 
----Track connection for cleanup.
+---Track signal connection for cleanup.
 ---@param conn RBXScriptConnection
 local function trackConn(conn)
 	table.insert(TapSimReborn.connections, conn)
 	return conn
 end
 
----Spawn and track loop thread.
+---Spawn and track background thread.
 ---@param fn function
 local function spawnLoop(fn)
 	local thread = task.spawn(fn)
 	table.insert(TapSimReborn.threads, thread)
 	return thread
+end
+
+---Apply corner radius helper.
+---@param parent Instance
+---@param px number
+local function round(parent, px)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, px)
+	c.Parent = parent
+	return c
+end
+
+---Apply stroke border helper.
+---@param parent Instance
+---@param color Color3?
+local function stroke(parent, color)
+	local s = Instance.new("UIStroke")
+	s.Color = color or THEME.border
+	s.Thickness = 1
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
 end
 
 ---Fire or invoke remote safely.
@@ -70,6 +143,35 @@ local function fireRemote(remote, ...)
 	end
 end
 
+---Send Discord webhook notification using executor request function.
+---@param title string
+---@param description string
+local function sendWebhook(title, description)
+	local url = TapSimReborn.config.webhookUrl
+	if url == "" or not string.find(url, "discord.com/api/webhooks") then
+		return
+	end
+	local requestFn = request or (syn and syn.request) or http_request
+	if not requestFn then
+		return
+	end
+	local playerName = TapSimReborn.config.hideUsername and "Hidden Player" or localPlayer.Name
+	local payload = httpService:JSONEncode({
+		embeds = {{
+			title = "PotentHub | " .. title,
+			description = description,
+			color = 15618643,
+			footer = { text = "Player: " .. playerName }
+		}}
+	})
+	pcall(requestFn, {
+		Url = url,
+		Method = "POST",
+		Headers = { ["Content-Type"] = "application/json" },
+		Body = payload
+	})
+end
+
 ---Scan ReplicatedStorage and GC for game remotes.
 local function scanRemotes()
 	local r = TapSimReborn.remotes
@@ -82,35 +184,16 @@ local function scanRemotes()
 				r.rebirth = r.rebirth or obj
 			elseif string.find(n, "hatch") or string.find(n, "egg") then
 				r.hatch = r.hatch or obj
-			elseif string.find(n, "craft") or string.find(n, "golden") or string.find(n, "rainbow") or string.find(n, "diamond") or string.find(n, "upgrade") then
+			elseif string.find(n, "craft") or string.find(n, "golden") or string.find(n, "rainbow") or string.find(n, "diamond") then
 				r.craft = r.craft or obj
 			elseif string.find(n, "dig") or string.find(n, "shovel") or string.find(n, "excavat") then
 				r.dig = r.dig or obj
 			elseif string.find(n, "treasure") or string.find(n, "chest") or string.find(n, "thanksgiving") then
 				r.treasure = r.treasure or obj
-			end
-		end
-	end
-
-	if getgc then
-		for _, tbl in ipairs(getgc(true)) do
-			if typeof(tbl) == "table" then
-				for k, v in pairs(tbl) do
-					if typeof(k) == "string" and typeof(v) == "Instance" and (v:IsA("RemoteEvent") or v:IsA("RemoteFunction")) then
-						local lk = string.lower(k)
-						if not r.tap and (string.find(lk, "tap") or string.find(lk, "click")) then
-							r.tap = v
-						elseif not r.rebirth and string.find(lk, "rebirth") then
-							r.rebirth = v
-						elseif not r.hatch and string.find(lk, "egg") then
-							r.hatch = v
-						elseif not r.dig and string.find(lk, "dig") then
-							r.dig = v
-						elseif not r.treasure and string.find(lk, "treasure") then
-							r.treasure = v
-						end
-					end
-				end
+			elseif string.find(n, "upgrade") or string.find(n, "skill") or string.find(n, "unlock") then
+				r.upgrade = r.upgrade or obj
+			elseif string.find(n, "reward") or string.find(n, "claim") or string.find(n, "gift") then
+				r.reward = r.reward or obj
 			end
 		end
 	end
@@ -140,12 +223,13 @@ local function getEggs()
 	return list
 end
 
----Auto craft 5 duplicate pets into Gold, Diamond, or Rainbow.
+---Auto craft duplicate pets into Gold, Diamond, or Rainbow.
 ---@param targetTier string
 local function craftPets(targetTier)
 	if not getgc or not TapSimReborn.remotes.craft then
 		return
 	end
+	local needed = TapSimReborn.config.craftCopies
 	local buckets = {}
 	for _, item in ipairs(getgc(true)) do
 		if typeof(item) == "table" then
@@ -165,10 +249,14 @@ local function craftPets(targetTier)
 		end
 	end
 	for _, uids in pairs(buckets) do
-		if #uids >= 5 then
-			local batch = { uids[1], uids[2], uids[3], uids[4], uids[5] }
+		if #uids >= needed then
+			local batch = {}
+			for i = 1, needed do
+				table.insert(batch, uids[i])
+			end
 			fireRemote(TapSimReborn.remotes.craft, batch, targetTier)
 			fireRemote(TapSimReborn.remotes.craft, targetTier, batch)
+			TapSimReborn.stats.craftsDone = TapSimReborn.stats.craftsDone + 1
 			task.wait(0.15)
 		end
 	end
@@ -287,13 +375,248 @@ local function startLoops()
 					virtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
 					virtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
 				end
+				TapSimReborn.stats.tapsDone = TapSimReborn.stats.tapsDone + 1
 			end
-			task.wait(0.03)
+			task.wait(TapSimReborn.config.tapDelay)
 		end
 	end)
 
 	spawnLoop(function()
 		while TapSimReborn.running do
+			if TapSimReborn.config.autoRebirth then
+				fireRemote(TapSimReborn.remotes.rebirth, TapSimReborn.config.rebirthAmount)
+			end
+			task.wait(0.5)
+		end
+	end)
+
+	spawnLoop(function()
+		while TapSimReborn.running do
+			if TapSimReborn.config.autoHatch and TapSimReborn.config.selectedEgg ~= "" then
+				local mode = TapSimReborn.config.hatchMode == "Triple" and 3 or (TapSimReborn.config.hatchMode == "Max" and 8 or 1)
+				fireRemote(TapSimReborn.remotes.hatch, TapSimReborn.config.selectedEgg, mode)
+				TapSimReborn.stats.eggsOpened = TapSimReborn.stats.eggsOpened + mode
+			end
+			task.wait(0.25)
+		end
+	end)
+
+	spawnLoop(function()
+		while TapSimReborn.running do
+			if TapSimReborn.config.autoGold then
+				craftPets("Gold")
+			end
+			if TapSimReborn.config.autoDiamond then
+				craftPets("Diamond")
+			end
+			if TapSimReborn.config.autoRainbow then
+				craftPets("Rainbow")
+			end
+			task.wait(1)
+		end
+	end)
+
+	spawnLoop(function()
+		while TapSimReborn.running do
+			if TapSimReborn.config.autoTreasure then
+				local bp = localPlayer:FindFirstChildOfClass("Backpack")
+				local char = localPlayer.Character
+				if bp and char then
+					for _, item in ipairs(bp:GetChildren()) do
+						if item:IsA("Tool") and string.find(string.lower(item.Name), "map") then
+							item.Parent = char
+							break
+						end
+					end
+				end
+
+				local target = findTreasure()
+				local root = getRoot()
+				if target and root then
+					if (root.Position - target.Position).Magnitude > 8 then
+						root.CFrame = target.CFrame + Vector3.new(0, 3, 0)
+						TapSimReborn.stats.treasuresFound = TapSimReborn.stats.treasuresFound + 1
+						task.wait(0.2)
+					end
+					fireRemote(TapSimReborn.remotes.treasure, target)
+					runDigMinigame()
+				end
+			end
+			if TapSimReborn.config.autoDig then
+				runDigMinigame()
+			end
+			task.wait(0.35)
+		end
+	end)
+
+	spawnLoop(function()
+		while TapSimReborn.running do
+			if TapSimReborn.config.autoSkillTree then
+				fireRemote(TapSimReborn.remotes.upgrade, "SkillTree")
+			end
+			if TapSimReborn.config.autoGemUpgrades then
+				fireRemote(TapSimReborn.remotes.upgrade, "GemUpgrade")
+			end
+			if TapSimReborn.config.autoUnlockZones then
+				fireRemote(TapSimReborn.remotes.upgrade, "UnlockZone")
+			end
+			if TapSimReborn.config.autoClaimQuests then
+				fireRemote(TapSimReborn.remotes.reward, "Quests")
+			end
+			if TapSimReborn.config.autoOfflineRewards then
+				fireRemote(TapSimReborn.remotes.reward, "Offline")
+			end
+			if TapSimReborn.config.autoOpenGifts then
+				fireRemote(TapSimReborn.remotes.reward, "Gifts")
+			end
+			task.wait(2)
+		end
+	end)
+
+	spawnLoop(function()
+		while TapSimReborn.running do
+			task.wait(math.max(60, TapSimReborn.config.webhookInterval * 60))
+			if TapSimReborn.config.webhookEnabled then
+				local s = TapSimReborn.stats
+				sendWebhook("Live Stats Report", string.format("Taps: %d | Eggs: %d | Crafts: %d | Treasures: %d", s.tapsDone, s.eggsOpened, s.craftsDone, s.treasuresFound))
+			end
+		end
+	end)
+end
+
+---Make frame draggable by handle.
+---@param handle GuiObject
+---@param target GuiObject
+local function makeDraggable(handle, target)
+	local dragging, dragStart, startPos = false, nil, nil
+	trackConn(handle.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging, dragStart, startPos = true, inp.Position, target.Position
+		end
+	end))
+	trackConn(userInputService.InputChanged:Connect(function(inp)
+		if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+			local d = inp.Position - dragStart
+			target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end))
+	trackConn(userInputService.InputEnded:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end))
+end
+
+---Build modern tabbed hub UI matching reference design.
+local function buildUI()
+	local parentGui = (gethui and gethui()) or coreGui
+	if parentGui:FindFirstChild(GUI_NAME) then
+		parentGui[GUI_NAME]:Destroy()
+	end
+
+	screenGui = Instance.new("ScreenGui")
+	screenGui.Name = GUI_NAME
+	screenGui.ResetOnSpawn = false
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	screenGui.Parent = parentGui
+
+	-- Top Floating Category Bar.
+	local topPill = Instance.new("Frame")
+	topPill.Name = "TopCategoryBar"
+	topPill.Size = UDim2.new(0, 680, 0, 38)
+	topPill.Position = UDim2.new(0.5, -340, 0.04, 0)
+	topPill.BackgroundColor3 = THEME.topBar
+	topPill.BorderSizePixel = 0
+	topPill.Parent = screenGui
+	round(topPill, 18)
+	stroke(topPill, THEME.border)
+
+	local tabScroll = Instance.new("ScrollingFrame")
+	tabScroll.Size = UDim2.new(1, -24, 1, 0)
+	tabScroll.Position = UDim2.new(0, 12, 0, 0)
+	tabScroll.BackgroundTransparency = 1
+	tabScroll.BorderSizePixel = 0
+	tabScroll.ScrollBarThickness = 0
+	tabScroll.CanvasSize = UDim2.new(0, 740, 0, 0)
+	tabScroll.Parent = topPill
+
+	local tabLayout = Instance.new("UIListLayout")
+	tabLayout.FillDirection = Enum.FillDirection.Horizontal
+	tabLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	tabLayout.Padding = UDim.new(0, 6)
+	tabLayout.Parent = tabScroll
+
+	-- Main Hub Window.
+	local mainWin = Instance.new("Frame")
+	mainWin.Name = "MainWindow"
+	mainWin.Size = UDim2.new(0, 720, 0, 410)
+	mainWin.Position = UDim2.new(0.5, -360, 0.5, -185)
+	mainWin.BackgroundColor3 = THEME.bg
+	mainWin.BorderSizePixel = 0
+	mainWin.ClipsDescendants = true
+	mainWin.Parent = screenGui
+	round(mainWin, 12)
+	stroke(mainWin, THEME.border)
+
+	-- Left Side Artwork Banner.
+	local leftBanner = Instance.new("Frame")
+	leftBanner.Size = UDim2.new(0, 165, 1, 0)
+	leftBanner.BackgroundColor3 = Color3.fromRGB(48, 14, 18)
+	leftBanner.BorderSizePixel = 0
+	leftBanner.Parent = mainWin
+
+	local bannerImg = Instance.new("ImageLabel")
+	bannerImg.Size = UDim2.new(1, 0, 1, 0)
+	bannerImg.BackgroundTransparency = 1
+	bannerImg.ScaleType = Enum.ScaleType.Crop
+	bannerImg.Image = TapSimReborn.config.bannerAsset
+	bannerImg.Parent = leftBanner
+
+	local bannerGrad = Instance.new("UIGradient")
+	bannerGrad.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(165, 35, 42)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(30, 12, 16))
+	})
+	bannerGrad.Rotation = 90
+	bannerGrad.Parent = leftBanner
+
+	-- Right Content Area.
+	local rightArea = Instance.new("Frame")
+	rightArea.Size = UDim2.new(1, -165, 1, 0)
+	rightArea.Position = UDim2.new(0, 165, 0, 0)
+	rightArea.BackgroundTransparency = 1
+	rightArea.Parent = mainWin
+
+	-- Header Bar inside Right Area.
+	local header = Instance.new("Frame")
+	header.Size = UDim2.new(1, 0, 0, 48)
+	header.BackgroundTransparency = 1
+	header.Parent = rightArea
+	makeDraggable(header, mainWin)
+	makeDraggable(topPill, mainWin)
+
+	local hubAvatar = Instance.new("ImageLabel")
+	hubAvatar.Size = UDim2.new(0, 30, 0, 30)
+	hubAvatar.Position = UDim2.new(0, 12, 0, 9)
+	hubAvatar.BackgroundColor3 = THEME.accent
+	hubAvatar.Image = TapSimReborn.config.bannerAsset
+	hubAvatar.Parent = header
+	round(hubAvatar, 15)
+
+	local hubTitle = Instance.new("TextLabel")
+	hubTitle.Size = UDim2.new(0, 125, 0, 18)
+	hubTitle.Position = UDim2.new(0, 48, 0, 7)
+	hubTitle.BackgroundTransparency = 1
+	hubTitle.Font = Enum.Font.GothamBold
+	hubTitle.Text = "PotentHub"
+	hubTitle.TextColor3 = THEME.text
+	hubTitle.TextSize = 13
+	hubTitle.TextXAlignment = Enum.TextXAlignment.Left
+	hubTitle.Parent = header
+
+	local hubSub = Instance.new("TextLabel")
+	hubSub.Size = UDim2.new(0, 125, 0, 14)
+	hubSub.Position = UDim2.new(0, 48, 0, .running do
 			if TapSimReborn.config.autoRebirth then
 				fireRemote(TapSimReborn.remotes.rebirth, TapSimReborn.config.rebirthAmount)
 			end
