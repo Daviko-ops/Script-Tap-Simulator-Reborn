@@ -1,5 +1,5 @@
--- PotentHub | Tap Simulator Reborn (Tap, Rebirth W1/W2 +30B, Hatch W1/W2 + Pirate Island)
--- REVISI v3.1: Auto Equip Mode (Money/Luck/Diamond), Fix ClientSequence manual tap, & Simple Live Stats.
+-- PotentHub | Tap Simulator Reborn (Tap, Rebirth W1/W2 +30B, Hatch W1/W2, Smart Equip)
+-- REVISI v3.2: EggHatchRequested W1 IDs, Fix Tap ClientSequence + Human Hold Speed, Smart Auto Equip, Simple Main Tab.
 if not shared then
 	return warn("No shared, no script.")
 end
@@ -17,15 +17,13 @@ if shared.TapSimReborn and type(shared.TapSimReborn.detach) == "function" then
 end
 
 -- ============================================================
--- OVERRIDE REMOTE (isi jika sudah tahu nama remote dari Remote Spy / Dex)
+-- OVERRIDE REMOTE
 -- Format: path relatif dari ReplicatedStorage, dipisah "/".
--- Contoh: tap = "RemoteServices/TapService/RE/TapRequested"
--- Biarkan nil / "" agar memakai default / auto-scan.
 -- ============================================================
 local REMOTE_OVERRIDES = {
 	tap = "RemoteServices/TapService/RE/TapRequested",
 	rebirth = "RemoteServices/RebirthService/RE/RebirthRequested",
-	hatch = nil,
+	hatch = "RemoteServices/EggService/RE/EggHatchRequested",
 	equip = "RemoteServices/PetService/RE/PetActionRequested",
 	delPet = nil,
 	craft = nil,
@@ -44,7 +42,14 @@ local TapSimReborn = {
 	searchItems = {},
 	remotes = {},
 	remoteCount = 0,
-	tapSeq = 3,
+	tapSeq = 1,
+	hatchSeq = 1,
+	equipState = {
+		needsEquip = false,
+		lastMode = nil,
+		lastEggs = 0,
+		lastCrafts = 0
+	},
 	stats = {
 		start = os.time(),
 		taps = 0,
@@ -56,7 +61,6 @@ local TapSimReborn = {
 	cfg = {
 		animeImg = "rbxthumb://type=Asset&id=7229442422&w=420&h=420",
 		autoTap = false,
-		tapDelay = 0.05,
 		autoRebirth = false,
 		rebirthWorld = "World 1",
 		rebirthAmt = "+1",
@@ -66,7 +70,7 @@ local TapSimReborn = {
 		autoHatch = false,
 		hatchWorld = "World 1",
 		hatchIsland = "Spawn island",
-		egg = "Basic egg",
+		egg = "Basic",
 		hatchMode = "Single",
 		autoEquip = false,
 		equipMode = "Money",
@@ -94,7 +98,9 @@ local TapSimReborn = {
 -- Constants.
 local GUI_NAME = "PotentHub_TapSimReborn"
 local TABS = { "Main", "Farm", "Pets", "Machines", "Events", "Minigames", "Upgrades", "Rewards", "Stats", "Webhook" }
--- Urutan = Index tombol di game (kiri ke kanan, atas ke bawah), sesuai screenshot.
+local HUMAN_HOLD_TAP_INTERVAL = 0.12 -- Kecepatan normal manusia saat menahan layar (~8 tap/detik)
+
+-- Urutan = Index tombol di game (kiri ke kanan, atas ke bawah).
 -- World 1: 18 tombol (Index 1 = "+1" ... Index 18 = "+750B").
 local REBIRTH_OPTIONS_W1 = {
 	"+1", "+5", "+25", "+125", "+600", "+3K", "+15K", "+75K", "+400K",
@@ -105,7 +111,6 @@ local REBIRTH_OPTIONS_W2 = {
 	"+1", "+5", "+25", "+125", "+600", "+3K", "+15K", "+75K",
 	"+400K", "+2M", "+10M", "+50M", "+250M", "+1.2B", "+6B", "+30B"
 }
--- World 2 memakai remote RebirthRequested yang sama + { Index = n }.
 local REBIRTH_W2_ENABLED = true
 local REBIRTH_W2_REMOTE = nil
 local REBIRTH_W2_EXTRA = {}
@@ -116,18 +121,19 @@ local EQUIP_MODE_MAP = {
 	Diamond = "Gems"
 }
 
--- Urutan island dipertahankan (tidak diurutkan alfabet) agar default "Spawn island" tetap pertama.
+-- World 1 menggunakan ID Egg exact sesuai Remote Spy EggHatchRequested.
 local EGG_CATALOG = {
 	["World 1"] = {
-		{ "Spawn island", { "Basic egg", "Spotted egg", "Spiked egg" } },
-		{ "Sky island", { "Nimbus egg", "Sky egg" } },
-		{ "Autumn island", { "Pumpkin egg" } },
-		{ "Mushroom island", { "Mycelium egg", "Mushroom egg" } },
-		{ "Dessert island", { "Cactus egg" } },
-		{ "Crystal cave", { "Geode egg", "Crystal egg" } },
-		{ "Shadow realm", { "Void egg" } },
-		{ "Volcano island", { "Volcanic egg", "Draconic egg" } },
-		{ "Heaven island", { "Heaven egg" } }
+		{ "Spawn island", { "Basic", "Spotted", "Spiked", "Thanksgiving Egg" } },
+		{ "Sky island", { "Nimbus", "Sky" } },
+		{ "Autumn island", { "Pumpkin" } },
+		{ "Mushroom island", { "Mycelium", "Mushroom" } },
+		{ "Dessert island", { "Cactus" } },
+		{ "Crystal cave", { "Geode", "Crystal" } },
+		{ "Shadow realm", { "Void" } },
+		{ "Volcano island", { "Volcanic", "Draconic" } },
+		{ "Heaven island", { "Heaven" } },
+		{ "Thanksgiving Event", { "Thanksgiving Egg" } }
 	},
 	["World 2"] = {
 		{ "Rift Spawn", { "Grove egg", "Rift egg" } },
@@ -139,11 +145,10 @@ local EGG_CATALOG = {
 	}
 }
 local REMOTE_KEYS = { "tap", "rebirth", "hatch", "equip", "delPet", "craft", "dig", "treasure", "upgrade", "reward" }
--- Urutan rule penting: yang cocok lebih dulu menang.
 local REMOTE_RULES = {
 	{ "tap", { "taprequested", "tap", "click" } },
 	{ "rebirth", { "rebirthrequested", "requestrebirth", "rebirth" } },
-	{ "hatch", { "hatch", "egg" } },
+	{ "hatch", { "egghatchrequested", "hatch", "egg" } },
 	{ "equip", { "petactionrequested", "equip" } },
 	{ "delPet", { "delete", "sellpet" } },
 	{ "craft", { "craft", "golden", "rainbow", "diamond" } },
@@ -246,7 +251,6 @@ local function fire(rem, ...)
 	end
 end
 
--- Index = nomor urut tombol rebirth di game (1 = "+1", 18 = "+750B" untuk World 1).
 local function getRebirthIndex(worldName, label)
 	local list = (worldName == "World 2") and REBIRTH_OPTIONS_W2 or REBIRTH_OPTIONS_W1
 	for i, v in ipairs(list) do
@@ -284,7 +288,7 @@ local function getEggsForIsland(worldName, islandName)
 			return entry[2]
 		end
 	end
-	return list[1] and list[1][2] or { "Basic egg" }
+	return list[1] and list[1][2] or { "Basic" }
 end
 
 local function partFromInstance(o)
@@ -453,13 +457,49 @@ local function scanRemotes()
 	TapSimReborn.remoteCount = cnt
 end
 
--- Sinkronisasi ClientSequence dengan upvalue script game agar tap manual tidak tertolak server.
+-- ============================================================
+-- TAP SEQUENCE SYNC & HOOK GUARD
+-- Menjaga ClientSequence tetap sinkron dengan LocalScript game & server
+-- agar tap manual tetap masuk baik saat Auto Tap dimatikan maupun setelah UI ditutup.
+-- ============================================================
+local function collectSeqUpvaluesFromFunc(fn, depth, visited, out)
+	if visited[fn] or depth > 2 then
+		return
+	end
+	visited[fn] = true
+	if not debug or not debug.getupvalues then
+		return
+	end
+	local okU, ups = pcall(debug.getupvalues, fn)
+	if not okU or type(ups) ~= "table" then
+		return
+	end
+	for idx, val in pairs(ups) do
+		if type(val) == "number" and val >= 0 and val < 1e9 and val == math.floor(val) then
+			if val > TapSimReborn.tapSeq then
+				TapSimReborn.tapSeq = val
+			end
+			table.insert(out, { kind = "upval", fn = fn, idx = idx })
+		elseif type(val) == "table" then
+			local okF, cur = pcall(rawget, val, "ClientSequence")
+			if okF and type(cur) == "number" then
+				if cur > TapSimReborn.tapSeq then
+					TapSimReborn.tapSeq = cur
+				end
+				table.insert(out, { kind = "field", tbl = val, key = "ClientSequence" })
+			end
+		elseif type(val) == "function" and islclosure and islclosure(val) then
+			collectSeqUpvaluesFromFunc(val, depth + 1, visited, out)
+		end
+	end
+end
+
 local function findGameTapSeqTargets()
 	if tapSeqTargets then
 		return tapSeqTargets
 	end
 	tapSeqTargets = {}
-	if not getgc or not debug or not debug.getupvalues then
+	if not getgc or not debug or not debug.getconstants then
 		return tapSeqTargets
 	end
 	local isExec = isexecutorclosure or is_synapse_function or is_protosmasher_closure
@@ -467,6 +507,7 @@ local function findGameTapSeqTargets()
 	if not okGc or type(gcList) ~= "table" then
 		return tapSeqTargets
 	end
+	local visited = {}
 	for _, fn in ipairs(gcList) do
 		if type(fn) == "function" and islclosure and islclosure(fn) and not (isExec and isExec(fn)) then
 			local okC, consts = pcall(debug.getconstants, fn)
@@ -479,25 +520,7 @@ local function findGameTapSeqTargets()
 					end
 				end
 				if hasClientSeq then
-					local okU, ups = pcall(debug.getupvalues, fn)
-					if okU and type(ups) == "table" then
-						for idx, val in pairs(ups) do
-							if type(val) == "number" and val >= 0 and val < 1e9 and val == math.floor(val) then
-								if val >= TapSimReborn.tapSeq then
-									TapSimReborn.tapSeq = val + 1
-								end
-								table.insert(tapSeqTargets, { kind = "upval", fn = fn, idx = idx })
-							elseif type(val) == "table" then
-								local okF, cur = pcall(rawget, val, "ClientSequence")
-								if okF and type(cur) == "number" then
-									if cur >= TapSimReborn.tapSeq then
-										TapSimReborn.tapSeq = cur + 1
-									end
-									table.insert(tapSeqTargets, { kind = "field", tbl = val, key = "ClientSequence" })
-								end
-							end
-						end
-					end
+					collectSeqUpvaluesFromFunc(fn, 0, visited, tapSeqTargets)
 				end
 			end
 		end
@@ -513,6 +536,41 @@ local function pushGameTapSequence(seq)
 		elseif t.kind == "field" then
 			pcall(rawset, t.tbl, t.key, seq)
 		end
+	end
+end
+
+local function installTapSequenceGuard()
+	if shared._PotentTapGuardInstalled then
+		return
+	end
+	if not hookmetamethod or not getnamecallmethod or not checkcaller then
+		return
+	end
+	local okHook, orig = pcall(function()
+		local origNc
+		origNc = hookmetamethod(game, "__namecall", function(self, ...)
+			local active = shared.TapSimReborn
+			if active and active.running and not checkcaller() and getnamecallmethod() == "FireServer" then
+				local rem = active.remotes and active.remotes.tap
+				if rem and self == rem then
+					local arg1 = ...
+					if type(arg1) == "table" and type(arg1.ClientSequence) == "number" then
+						if arg1.ClientSequence <= active.tapSeq then
+							active.tapSeq = active.tapSeq + 1
+							arg1.ClientSequence = active.tapSeq
+						else
+							active.tapSeq = arg1.ClientSequence
+						end
+					end
+				end
+			end
+			return origNc(self, ...)
+		end)
+		return origNc
+	end)
+	if okHook and orig then
+		shared._PotentTapGuardInstalled = true
+		shared._PotentOrigNamecall = orig
 	end
 end
 
@@ -537,8 +595,8 @@ local function doTap()
 		return
 	end
 	findGameTapSeqTargets()
-	local seq = TapSimReborn.tapSeq
-	TapSimReborn.tapSeq = seq + 1
+	local seq = TapSimReborn.tapSeq + 1
+	TapSimReborn.tapSeq = seq
 	pushGameTapSequence(seq)
 	fire(rem, {
 		ClientSequence = seq,
@@ -587,17 +645,37 @@ local function doRebirth()
 	TapSimReborn.stats.rebirths = TapSimReborn.stats.rebirths + 1
 end
 
+local function getHatchRemote()
+	local rem = TapSimReborn.remotes.hatch
+	if rem and rem.Parent then
+		return rem
+	end
+	rem = resolvePath("RemoteServices/EggService/RE/EggHatchRequested")
+	if rem then
+		TapSimReborn.remotes.hatch = rem
+	end
+	return rem
+end
+
 local function doHatch()
 	if TapSimReborn.cfg.egg == "" then
 		return
 	end
 	teleportToEgg(TapSimReborn.cfg.egg)
-	if not TapSimReborn.remotes.hatch then
+	local rem = getHatchRemote()
+	if not rem then
 		return
 	end
 	local mode = TapSimReborn.cfg.hatchMode
 	local modeVal = mode == "Triple" and 3 or (mode == "Max" and 8 or 1)
-	fire(TapSimReborn.remotes.hatch, TapSimReborn.cfg.egg, modeVal)
+	local seq = TapSimReborn.hatchSeq
+	TapSimReborn.hatchSeq = seq + 1
+	fire(rem, {
+		Egg = TapSimReborn.cfg.egg,
+		Auto = false,
+		Count = modeVal,
+		Seq = seq
+	})
 	TapSimReborn.stats.eggs = TapSimReborn.stats.eggs + modeVal
 end
 
@@ -623,6 +701,19 @@ local function doEquipBest()
 		Action = "EquipBest",
 		Mode = mode
 	})
+	TapSimReborn.equipState.needsEquip = false
+	TapSimReborn.equipState.lastMode = TapSimReborn.cfg.equipMode
+	TapSimReborn.equipState.lastEggs = TapSimReborn.stats.eggs
+	TapSimReborn.equipState.lastCrafts = TapSimReborn.stats.crafts
+end
+
+local function onAutoEquipToggled(isOn)
+	if isOn then
+		TapSimReborn.equipState.needsEquip = true
+		doEquipBest()
+	else
+		TapSimReborn.equipState.needsEquip = false
+	end
 end
 
 local function doDeleteJunk()
@@ -976,7 +1067,6 @@ local function discoverStats()
 	statEntries = {}
 	statIds = {}
 
-	-- 0. Path manual
 	for label, path in pairs(STAT_PATHS) do
 		if type(path) == "string" and path ~= "" then
 			local pth = string.gsub(path, "{name}", lp.Name)
@@ -995,7 +1085,6 @@ local function discoverStats()
 		end
 	end
 
-	-- 1. leaderstats
 	local ls = lp:FindFirstChild("leaderstats")
 	if ls then
 		for _, o in ipairs(ls:GetChildren()) do
@@ -1005,7 +1094,6 @@ local function discoverStats()
 		end
 	end
 
-	-- 2. Attribute inti pada player (mengabaikan Exp_* / atribut eksperimen)
 	for name, val in pairs(lp:GetAttributes()) do
 		local t = type(val)
 		if not isIgnoredStat(name) and (t == "number" or t == "string" or t == "boolean") and (STAT_CORE_ATTRS[name] or hasKeyword(name, STAT_KEYWORDS)) then
@@ -1015,14 +1103,12 @@ local function discoverStats()
 		end
 	end
 
-	-- 3. Value di dalam player (Data / Stats / Currency, atau nama cocok keyword)
 	for _, o in ipairs(lp:GetDescendants()) do
 		if isSimpleValue(o) and not inSkipRoot(o) and not isIgnoredStat(o.Name) and (hasKeyword(o.Name, STAT_KEYWORDS) or underDataFolder(o)) then
 			addStat(o:GetFullName(), statLabel(o), valueGetter(o))
 		end
 	end
 
-	-- 4. Folder data di ReplicatedStorage bernama username / userid
 	local nameKey, idKey = lp.Name, tostring(lp.UserId)
 	for _, o in ipairs(repStorage:GetDescendants()) do
 		if (o.Name == nameKey or o.Name == idKey) and (o:IsA("Folder") or o:IsA("Configuration") or o:IsA("Model")) then
@@ -1129,12 +1215,13 @@ local function getStatText(limit, sep)
 end
 
 local function startLoops()
+	-- Auto Tap dengan kecepatan normal manusia menahan layar (tanpa delay slider).
 	loop(function()
 		while TapSimReborn.running do
 			if TapSimReborn.cfg.autoTap then
 				doTap()
 			end
-			task.wait(math.max(0.01, tonumber(TapSimReborn.cfg.tapDelay) or 0.05))
+			task.wait(HUMAN_HOLD_TAP_INTERVAL)
 		end
 	end)
 
@@ -1156,15 +1243,21 @@ local function startLoops()
 		end
 	end)
 
+	-- Smart Auto Equip: tidak mengulang EquipBest terus-menerus jika sudah ter-equip.
 	loop(function()
 		while TapSimReborn.running do
-			if TapSimReborn.cfg.autoEquip then
-				doEquipBest()
+			local cfg = TapSimReborn.cfg
+			if cfg.autoEquip then
+				local st = TapSimReborn.equipState
+				local hasNewPets = (TapSimReborn.stats.eggs > st.lastEggs) or (TapSimReborn.stats.crafts > st.lastCrafts)
+				local modeChanged = (st.lastMode ~= cfg.equipMode)
+				if st.needsEquip or modeChanged or hasNewPets then
+					doEquipBest()
+				end
 			end
-			if TapSimReborn.cfg.autoDelete then
+			if cfg.autoDelete then
 				doDeleteJunk()
 			end
-			local cfg = TapSimReborn.cfg
 			if cfg.autoGold or cfg.autoDiamond or cfg.autoRainbow then
 				local pets = scanPetTables()
 				if cfg.autoGold then
@@ -1366,7 +1459,7 @@ local function buildUI()
 	bVer.Position = UDim2.new(0, 8, 1, -20)
 	bVer.BackgroundTransparency = 1
 	bVer.Font = Enum.Font.Gotham
-	bVer.Text = "v3.1 • Remotes: " .. tostring(TapSimReborn.remoteCount)
+	bVer.Text = "v3.2 • Remotes: " .. tostring(TapSimReborn.remoteCount)
 	bVer.TextColor3 = C.acc
 	bVer.TextSize = 10
 	bVer.TextXAlignment = Enum.TextXAlignment.Left
@@ -1887,35 +1980,26 @@ local function buildUI()
 		return l
 	end
 
-	-- [TAB 1: MAIN]
+	-- [TAB 1: MAIN] (Sederhana & seragam seperti toggle lainnya)
 	local cMainLeft = card("Main", "Left", "Core Automation")
 	toggle(cMainLeft, "Main", "Auto Tap", "autoTap")
 	toggle(cMainLeft, "Main", "Auto Rebirth", "autoRebirth")
 	toggle(cMainLeft, "Main", "Auto Hatch Egg", "autoHatch")
+	toggle(cMainLeft, "Main", "Auto Equip Best", "autoEquip", onAutoEquipToggled)
 
-	local cMainRight = card("Main", "Right", "Quick Actions")
-	toggle(cMainRight, "Main", "Auto Equip Best Pets", "autoEquip", function(on)
-		if on then
-			doEquipBest()
-		end
-	end)
-	drop(cMainRight, "Main", "Equip Mode", "equipMode", { "Money", "Luck", "Diamond" }, function()
-		if TapSimReborn.cfg.autoEquip then
-			doEquipBest()
-		end
-	end)
+	local cMainRight = card("Main", "Right", "System")
 	local inf = label(cMainRight, "Status: Ready\nDetected Remotes: " .. tostring(TapSimReborn.remoteCount) .. "/10", 30)
 	btn(cMainRight, "Manual Re-Scan Remotes", function()
 		clearCaches()
 		scanRemotes()
-		bVer.Text = "v3.1 • Remotes: " .. tostring(TapSimReborn.remoteCount)
+		bVer.Text = "v3.2 • Remotes: " .. tostring(TapSimReborn.remoteCount)
 		inf.Text = "Status: Re-scanned\nDetected Remotes: " .. tostring(TapSimReborn.remoteCount) .. "/10"
 	end)
 
 	-- [TAB 2: FARM]
 	local cFarmLeft = card("Farm", "Left", "Tap Configuration")
 	toggle(cFarmLeft, "Farm", "Auto Tap", "autoTap")
-	slider(cFarmLeft, "Farm", "Tap Delay (s)", "tapDelay", 0.01, 0.5, 0.01)
+	label(cFarmLeft, "Kecepatan normal tahan layar (~8 tap/detik) tanpa delay slider.", 32)
 
 	local cFarmRight = card("Farm", "Right", "Rebirth (W1 Max +750B / W2 Max +30B)")
 	toggle(cFarmRight, "Farm", "Auto Rebirth", "autoRebirth")
@@ -1970,11 +2054,7 @@ local function buildUI()
 	drop(cPetsLeft, "Pets", "Hatch Mode", "hatchMode", { "Single", "Triple", "Max" })
 
 	local cPetsRight = card("Pets", "Right", "Pet Management")
-	toggle(cPetsRight, "Pets", "Auto Equip Best", "autoEquip", function(on)
-		if on then
-			doEquipBest()
-		end
-	end)
+	toggle(cPetsRight, "Pets", "Auto Equip Best", "autoEquip", onAutoEquipToggled)
 	drop(cPetsRight, "Pets", "Equip Mode", "equipMode", { "Money", "Luck", "Diamond" }, function()
 		if TapSimReborn.cfg.autoEquip then
 			doEquipBest()
@@ -2117,6 +2197,7 @@ function TapSimReborn.init()
 	TapSimReborn.running = true
 	scanRemotes()
 	pcall(findGameTapSeqTargets)
+	pcall(installTapSequenceGuard)
 	pcall(discoverStats)
 	buildUI()
 	startLoops()
