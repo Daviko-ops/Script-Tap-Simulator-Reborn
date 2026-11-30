@@ -1,5 +1,5 @@
 -- PotentHub | Tap Simulator Reborn (Tap, Rebirth W1/W2 +30B, Hatch W1/W2 + Pirate Island)
--- REVISI v3.0: Index rebirth W1 (18 tombol) & W2 (16 tombol) sesuai screenshot + pembaca stat otomatis.
+-- REVISI v3.1: Auto Equip Mode (Money/Luck/Diamond), Fix ClientSequence manual tap, & Simple Live Stats.
 if not shared then
 	return warn("No shared, no script.")
 end
@@ -26,7 +26,7 @@ local REMOTE_OVERRIDES = {
 	tap = "RemoteServices/TapService/RE/TapRequested",
 	rebirth = "RemoteServices/RebirthService/RE/RebirthRequested",
 	hatch = nil,
-	equip = nil,
+	equip = "RemoteServices/PetService/RE/PetActionRequested",
 	delPet = nil,
 	craft = nil,
 	dig = nil,
@@ -69,6 +69,7 @@ local TapSimReborn = {
 		egg = "Basic egg",
 		hatchMode = "Single",
 		autoEquip = false,
+		equipMode = "Money",
 		autoDelete = false,
 		delRarity = "Common, Rare",
 		autoGold = false,
@@ -104,11 +105,16 @@ local REBIRTH_OPTIONS_W2 = {
 	"+1", "+5", "+25", "+125", "+600", "+3K", "+15K", "+75K",
 	"+400K", "+2M", "+10M", "+50M", "+250M", "+1.2B", "+6B", "+30B"
 }
--- World 2 memakai remote RebirthRequested yang sama + { Index = n } (BELUM diverifikasi Remote Spy W2).
--- Jika tidak jalan: isi REBIRTH_W2_REMOTE (path dari ReplicatedStorage) dan/atau REBIRTH_W2_EXTRA (mis. { World = "TimeRift" }).
+-- World 2 memakai remote RebirthRequested yang sama + { Index = n }.
 local REBIRTH_W2_ENABLED = true
 local REBIRTH_W2_REMOTE = nil
 local REBIRTH_W2_EXTRA = {}
+
+local EQUIP_MODE_MAP = {
+	Money = "Clicks",
+	Luck = "Luck",
+	Diamond = "Gems"
+}
 
 -- Urutan island dipertahankan (tidak diurutkan alfabet) agar default "Spawn island" tetap pertama.
 local EGG_CATALOG = {
@@ -138,7 +144,7 @@ local REMOTE_RULES = {
 	{ "tap", { "taprequested", "tap", "click" } },
 	{ "rebirth", { "rebirthrequested", "requestrebirth", "rebirth" } },
 	{ "hatch", { "hatch", "egg" } },
-	{ "equip", { "equip" } },
+	{ "equip", { "petactionrequested", "equip" } },
 	{ "delPet", { "delete", "sellpet" } },
 	{ "craft", { "craft", "golden", "rainbow", "diamond" } },
 	{ "dig", { "dig", "shovel", "excavat" } },
@@ -180,6 +186,7 @@ local markerPart = nil
 local eggCache = { name = nil, part = nil }
 local treasureCache = { part = nil, at = 0 }
 local lastTreasureTp = nil
+local tapSeqTargets = nil
 
 local function track(c)
 	table.insert(TapSimReborn.conns, c)
@@ -295,6 +302,7 @@ local function clearCaches()
 	eggCache.name, eggCache.part = nil, nil
 	treasureCache.part, treasureCache.at = nil, 0
 	lastTreasureTp = nil
+	tapSeqTargets = nil
 end
 
 local function findEggPart(eggName)
@@ -445,6 +453,69 @@ local function scanRemotes()
 	TapSimReborn.remoteCount = cnt
 end
 
+-- Sinkronisasi ClientSequence dengan upvalue script game agar tap manual tidak tertolak server.
+local function findGameTapSeqTargets()
+	if tapSeqTargets then
+		return tapSeqTargets
+	end
+	tapSeqTargets = {}
+	if not getgc or not debug or not debug.getupvalues then
+		return tapSeqTargets
+	end
+	local isExec = isexecutorclosure or is_synapse_function or is_protosmasher_closure
+	local okGc, gcList = pcall(getgc, false)
+	if not okGc or type(gcList) ~= "table" then
+		return tapSeqTargets
+	end
+	for _, fn in ipairs(gcList) do
+		if type(fn) == "function" and islclosure and islclosure(fn) and not (isExec and isExec(fn)) then
+			local okC, consts = pcall(debug.getconstants, fn)
+			if okC and type(consts) == "table" then
+				local hasClientSeq = false
+				for _, c in pairs(consts) do
+					if c == "ClientSequence" then
+						hasClientSeq = true
+						break
+					end
+				end
+				if hasClientSeq then
+					local okU, ups = pcall(debug.getupvalues, fn)
+					if okU and type(ups) == "table" then
+						for idx, val in pairs(ups) do
+							if type(val) == "number" and val >= 0 and val < 1e9 and val == math.floor(val) then
+								if val >= TapSimReborn.tapSeq then
+									TapSimReborn.tapSeq = val + 1
+								end
+								table.insert(tapSeqTargets, { kind = "upval", fn = fn, idx = idx })
+							elseif type(val) == "table" then
+								local okF, cur = pcall(rawget, val, "ClientSequence")
+								if okF and type(cur) == "number" then
+									if cur >= TapSimReborn.tapSeq then
+										TapSimReborn.tapSeq = cur + 1
+									end
+									table.insert(tapSeqTargets, { kind = "field", tbl = val, key = "ClientSequence" })
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return tapSeqTargets
+end
+
+local function pushGameTapSequence(seq)
+	local targets = findGameTapSeqTargets()
+	for _, t in ipairs(targets) do
+		if t.kind == "upval" and debug and debug.setupvalue then
+			pcall(debug.setupvalue, t.fn, t.idx, seq)
+		elseif t.kind == "field" then
+			pcall(rawset, t.tbl, t.key, seq)
+		end
+	end
+end
+
 local function getTapRemote()
 	local rem = TapSimReborn.remotes.tap
 	if rem and rem.Parent then
@@ -465,8 +536,10 @@ local function doTap()
 		TapSimReborn.stats.taps = TapSimReborn.stats.taps + 1
 		return
 	end
+	findGameTapSeqTargets()
 	local seq = TapSimReborn.tapSeq
 	TapSimReborn.tapSeq = seq + 1
+	pushGameTapSequence(seq)
 	fire(rem, {
 		ClientSequence = seq,
 		Auto = false,
@@ -504,7 +577,6 @@ local function doRebirth()
 	end
 	local worldName = isW2 and "World 2" or "World 1"
 	local idx = getRebirthIndex(worldName, TapSimReborn.cfg.rebirthAmt)
-	-- Payload (Remote Spy World 1): { Index = <nomor tombol> }
 	local payload = { Index = idx }
 	if isW2 then
 		for k, v in pairs(REBIRTH_W2_EXTRA) do
@@ -529,10 +601,28 @@ local function doHatch()
 	TapSimReborn.stats.eggs = TapSimReborn.stats.eggs + modeVal
 end
 
-local function doEquipBest()
-	if TapSimReborn.remotes.equip then
-		fire(TapSimReborn.remotes.equip, "Best")
+local function getEquipRemote()
+	local rem = TapSimReborn.remotes.equip
+	if rem and rem.Parent then
+		return rem
 	end
+	rem = resolvePath("RemoteServices/PetService/RE/PetActionRequested")
+	if rem then
+		TapSimReborn.remotes.equip = rem
+	end
+	return rem
+end
+
+local function doEquipBest()
+	local rem = getEquipRemote()
+	if not rem then
+		return
+	end
+	local mode = EQUIP_MODE_MAP[TapSimReborn.cfg.equipMode] or "Clicks"
+	fire(rem, {
+		Action = "EquipBest",
+		Mode = mode
+	})
 end
 
 local function doDeleteJunk()
@@ -760,32 +850,46 @@ local function runDig()
 end
 
 -- ============================================================
--- PLAYER STAT READER (membaca stat player otomatis)
--- Auto-discover: leaderstats, attribute player, Value di dalam player,
--- dan folder data bernama {username}/{userid} di ReplicatedStorage.
--- Jika sudah tahu lokasi pastinya, isi STAT_PATHS (path dari "game", dipisah "/").
---   "{name}" = username, "{id}" = UserId, "@Nama" di akhir = attribute.
--- Contoh:
---   Rebirths = "Players/{name}/leaderstats/Rebirths",
---   Coins    = "Players/{name}@Coins",
+-- PLAYER STAT READER (ringkas: hanya stat inti player)
 -- ============================================================
-local STAT_PATHS = {
-}
+local STAT_PATHS = {}
 local STAT_KEYWORDS = {
-	"rebirth", "coin", "gem", "tap", "egg", "pet", "power", "luck", "multi",
-	"diamond", "token", "cash", "money", "gold", "level", "xp", "hatch"
+	"rebirth", "coin", "gem", "tap", "click", "egg", "diamond", "token", "cash", "money"
 }
-local STAT_PRIORITY = { "rebirth", "coin", "gem", "tap", "egg" }
+local STAT_CORE_ATTRS = {
+	Clicks = true, Taps = true, Coins = true, Money = true,
+	Gems = true, Diamonds = true, Rebirths = true, Eggs = true
+}
+local STAT_IGNORE_EXACT = {
+	expready = true,
+	totemrebirthboost = true,
+	clanluckbonus = true,
+	clansecretluckbonus = true,
+	ts2eggsopened = true
+}
+local STAT_PRIORITY = { "click", "tap", "coin", "gem", "diamond", "rebirth", "egg" }
 local STAT_SKIP_ROOTS = { Backpack = true, PlayerGui = true, PlayerScripts = true, StarterGear = true }
 local GC_STAT_KEYS = {
-	"Rebirths", "Rebirth", "Coins", "Coin", "Gems", "Gem", "Taps", "Tap",
-	"Eggs", "EggsHatched", "Diamonds", "Tokens", "Luck", "Power", "Multiplier"
+	"Clicks", "Taps", "Coins", "Gems", "Diamonds", "Rebirths", "Eggs"
 }
--- Singkatan angka sesuai game: K, M, B, T, QD, QN, SX, SP, ...
 local NUM_SUFFIX = { "", "K", "M", "B", "T", "QD", "QN", "SX", "SP", "OC", "NO", "DC" }
-local STAT_MAX = 100
+local STAT_MAX = 30
 
 local statEntries, statIds, statBase = {}, {}, {}
+
+local function isIgnoredStat(name)
+	if type(name) ~= "string" or name == "" then
+		return true
+	end
+	local low = string.lower(name)
+	if STAT_IGNORE_EXACT[low] then
+		return true
+	end
+	if string.sub(low, 1, 4) == "exp_" then
+		return true
+	end
+	return false
+end
 
 local function fmtNumber(n)
 	if type(n) ~= "number" then
@@ -809,7 +913,7 @@ local function fmtNumber(n)
 end
 
 local function addStat(id, label, getter)
-	if statIds[id] or #statEntries >= STAT_MAX then
+	if isIgnoredStat(label) or statIds[id] or #statEntries >= STAT_MAX then
 		return
 	end
 	statIds[id] = true
@@ -895,16 +999,16 @@ local function discoverStats()
 	local ls = lp:FindFirstChild("leaderstats")
 	if ls then
 		for _, o in ipairs(ls:GetChildren()) do
-			if isSimpleValue(o) then
+			if isSimpleValue(o) and not isIgnoredStat(o.Name) then
 				addStat(o:GetFullName(), o.Name, valueGetter(o))
 			end
 		end
 	end
 
-	-- 2. Attribute pada player
+	-- 2. Attribute inti pada player (mengabaikan Exp_* / atribut eksperimen)
 	for name, val in pairs(lp:GetAttributes()) do
 		local t = type(val)
-		if (t == "number" or t == "string" or t == "boolean") and hasKeyword(name, STAT_KEYWORDS) then
+		if not isIgnoredStat(name) and (t == "number" or t == "string" or t == "boolean") and (STAT_CORE_ATTRS[name] or hasKeyword(name, STAT_KEYWORDS)) then
 			addStat("attr:" .. name, name, function()
 				return lp:GetAttribute(name)
 			end)
@@ -913,7 +1017,7 @@ local function discoverStats()
 
 	-- 3. Value di dalam player (Data / Stats / Currency, atau nama cocok keyword)
 	for _, o in ipairs(lp:GetDescendants()) do
-		if isSimpleValue(o) and not inSkipRoot(o) and (hasKeyword(o.Name, STAT_KEYWORDS) or underDataFolder(o)) then
+		if isSimpleValue(o) and not inSkipRoot(o) and not isIgnoredStat(o.Name) and (hasKeyword(o.Name, STAT_KEYWORDS) or underDataFolder(o)) then
 			addStat(o:GetFullName(), statLabel(o), valueGetter(o))
 		end
 	end
@@ -923,13 +1027,13 @@ local function discoverStats()
 	for _, o in ipairs(repStorage:GetDescendants()) do
 		if (o.Name == nameKey or o.Name == idKey) and (o:IsA("Folder") or o:IsA("Configuration") or o:IsA("Model")) then
 			for _, v in ipairs(o:GetDescendants()) do
-				if isSimpleValue(v) then
+				if isSimpleValue(v) and not isIgnoredStat(v.Name) then
 					addStat(v:GetFullName(), statLabel(v), valueGetter(v))
 				end
 			end
 			for name, val in pairs(o:GetAttributes()) do
 				local t = type(val)
-				if t == "number" or t == "string" or t == "boolean" then
+				if not isIgnoredStat(name) and (t == "number" or t == "string" or t == "boolean") then
 					addStat("attr:" .. o:GetFullName() .. "@" .. name, name, function()
 						return o:GetAttribute(name)
 					end)
@@ -940,8 +1044,6 @@ local function discoverStats()
 	return #statEntries
 end
 
--- Fallback: cari table data di memori client (getgc). Bisa memuat false-positive
--- (tabel config statis); yang nilainya berubah/ada +delta adalah data asli.
 local function deepScanGC()
 	if not getgc then
 		return 0
@@ -965,10 +1067,10 @@ local function deepScanGC()
 		if typeof(obj) == "table" then
 			for _, key in ipairs(GC_STAT_KEYS) do
 				local okv, v = pcall(rawget, obj, key)
-				if okv and type(v) == "number" and (per[key] or 0) < 3 then
+				if okv and type(v) == "number" and (per[key] or 0) < 2 then
 					per[key] = (per[key] or 0) + 1
-					local lbl = "gc:" .. key .. "#" .. per[key]
-					addStat(lbl, lbl, function()
+					local lbl = key .. " #" .. per[key]
+					addStat("gc:" .. lbl, lbl, function()
 						return rawget(obj, key)
 					end)
 					added = added + 1
@@ -1001,7 +1103,7 @@ local function getStatText(limit, sep)
 				end
 				local d = v - statBase[e.id]
 				if d ~= 0 then
-					text = text .. "  (" .. (d > 0 and "+" or "-") .. fmtNumber(math.abs(d)) .. ")"
+					text = text .. " (" .. (d > 0 and "+" or "-") .. fmtNumber(math.abs(d)) .. ")"
 				end
 			end
 			table.insert(rows, { score = statScore(e.label), label = e.label, text = text })
@@ -1264,7 +1366,7 @@ local function buildUI()
 	bVer.Position = UDim2.new(0, 8, 1, -20)
 	bVer.BackgroundTransparency = 1
 	bVer.Font = Enum.Font.Gotham
-	bVer.Text = "v3.0 • Remotes: " .. tostring(TapSimReborn.remoteCount)
+	bVer.Text = "v3.1 • Remotes: " .. tostring(TapSimReborn.remoteCount)
 	bVer.TextColor3 = C.acc
 	bVer.TextSize = 10
 	bVer.TextXAlignment = Enum.TextXAlignment.Left
@@ -1527,6 +1629,7 @@ local function buildUI()
 	end
 
 	local toggleSyncs = {}
+	local dropSyncs = {}
 
 	local function toggle(c, tab, text, key, onChanged)
 		local row = Instance.new("Frame", c)
@@ -1613,6 +1716,20 @@ local function buildUI()
 			end
 		end
 
+		local function refreshLabel()
+			if #currentOpts == 0 then
+				vl.Text = "None v"
+				return
+			end
+			for i, v in ipairs(currentOpts) do
+				if v == TapSimReborn.cfg[key] then
+					idx = i
+					break
+				end
+			end
+			vl.Text = tostring(TapSimReborn.cfg[key]) .. " v"
+		end
+
 		local function sync(notify)
 			if #currentOpts == 0 then
 				vl.Text = "None v"
@@ -1622,7 +1739,13 @@ local function buildUI()
 				idx = 1
 			end
 			TapSimReborn.cfg[key] = currentOpts[idx]
-			vl.Text = tostring(currentOpts[idx]) .. " v"
+			if dropSyncs[key] then
+				for _, fn in ipairs(dropSyncs[key]) do
+					fn()
+				end
+			else
+				vl.Text = tostring(currentOpts[idx]) .. " v"
+			end
 			if notify and onChanged then
 				onChanged(TapSimReborn.cfg[key])
 			end
@@ -1642,7 +1765,10 @@ local function buildUI()
 			sync(notify == true)
 		end
 
+		dropSyncs[key] = dropSyncs[key] or {}
+		table.insert(dropSyncs[key], refreshLabel)
 		sync(false)
+
 		track(box.MouseButton1Click:Connect(function()
 			if #currentOpts > 0 then
 				idx = (idx % #currentOpts) + 1
@@ -1768,12 +1894,21 @@ local function buildUI()
 	toggle(cMainLeft, "Main", "Auto Hatch Egg", "autoHatch")
 
 	local cMainRight = card("Main", "Right", "Quick Actions")
-	toggle(cMainRight, "Main", "Auto Equip Best Pets", "autoEquip")
-	local inf = label(cMainRight, "Status: Ready\nDetected Remotes: " .. tostring(TapSimReborn.remoteCount) .. "/10", 36)
+	toggle(cMainRight, "Main", "Auto Equip Best Pets", "autoEquip", function(on)
+		if on then
+			doEquipBest()
+		end
+	end)
+	drop(cMainRight, "Main", "Equip Mode", "equipMode", { "Money", "Luck", "Diamond" }, function()
+		if TapSimReborn.cfg.autoEquip then
+			doEquipBest()
+		end
+	end)
+	local inf = label(cMainRight, "Status: Ready\nDetected Remotes: " .. tostring(TapSimReborn.remoteCount) .. "/10", 30)
 	btn(cMainRight, "Manual Re-Scan Remotes", function()
 		clearCaches()
 		scanRemotes()
-		bVer.Text = "v3.0 • Remotes: " .. tostring(TapSimReborn.remoteCount)
+		bVer.Text = "v3.1 • Remotes: " .. tostring(TapSimReborn.remoteCount)
 		inf.Text = "Status: Re-scanned\nDetected Remotes: " .. tostring(TapSimReborn.remoteCount) .. "/10"
 	end)
 
@@ -1803,7 +1938,7 @@ local function buildUI()
 	end)
 	slider(cFarmRight, "Farm", "Rebirth Delay (s)", "rebirthDelay", 0.1, 5, 0.1)
 	btn(cFarmRight, "Rebirth Now (1x)", doRebirth)
-	label(cFarmRight, "W1: Index 1-18 (+1..+750B). W2: Index 1-16 (+1..+30B). Payload W2 belum diverifikasi; pastikan kamu sedang berada di World yang dipilih.", 60)
+	label(cFarmRight, "W1: Index 1-18 (+1..+750B). W2: Index 1-16 (+1..+30B). Pastikan kamu berada di World yang dipilih.", 48)
 
 	-- [TAB 3: PETS]
 	local cPetsLeft = card("Pets", "Left", "World & Egg Hatching")
@@ -1835,7 +1970,16 @@ local function buildUI()
 	drop(cPetsLeft, "Pets", "Hatch Mode", "hatchMode", { "Single", "Triple", "Max" })
 
 	local cPetsRight = card("Pets", "Right", "Pet Management")
-	toggle(cPetsRight, "Pets", "Auto Equip Best", "autoEquip")
+	toggle(cPetsRight, "Pets", "Auto Equip Best", "autoEquip", function(on)
+		if on then
+			doEquipBest()
+		end
+	end)
+	drop(cPetsRight, "Pets", "Equip Mode", "equipMode", { "Money", "Luck", "Diamond" }, function()
+		if TapSimReborn.cfg.autoEquip then
+			doEquipBest()
+		end
+	end)
 	btn(cPetsRight, "Equip Best Now", doEquipBest)
 	toggle(cPetsRight, "Pets", "Auto Delete Junk", "autoDelete")
 	drop(cPetsRight, "Pets", "Delete Rarity", "delRarity", { "Common", "Common, Rare", "Common, Rare, Epic" })
@@ -1972,6 +2116,7 @@ end
 function TapSimReborn.init()
 	TapSimReborn.running = true
 	scanRemotes()
+	pcall(findGameTapSeqTargets)
 	pcall(discoverStats)
 	buildUI()
 	startLoops()
