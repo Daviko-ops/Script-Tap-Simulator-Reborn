@@ -1,4 +1,4 @@
--- PotentHub | Tap Simulator Reborn (v3.4)
+-- PotentHub | Tap Simulator Reborn (v3.5)
 if not shared then return warn("No shared, no script.") end
 
 pcall(function()
@@ -120,8 +120,8 @@ local function mk(cls, props, parent)
 	return o
 end
 
-local function uiRound(p, r) return mk("UICorner", { CornerRadius = UDim.new(0, r) }, p) end
-local function uiStroke(p, col, th) return mk("UIStroke", { Color = col or C.brd, Thickness = th or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, p) end
+local function uiRound(p, r) mk("UICorner", { CornerRadius = UDim.new(0, r) }, p); return p end
+local function uiStroke(p, col, th) mk("UIStroke", { Color = col or C.brd, Thickness = th or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, p); return p end
 local function getRoot() local ch = lp.Character; return ch and ch:FindFirstChild("HumanoidRootPart") end
 
 local function hasKw(str, keys)
@@ -229,7 +229,6 @@ local function teleportToEgg(eggName)
 	return true
 end
 
--- Deteksi World aktif player ("World 1" atau "World 2")
 local function getCurrentWorld()
 	if (os.clock() - worldCache.at) < 1 then return worldCache.val end
 	local function setW(w) worldCache.val, worldCache.at = w, os.clock(); return w end
@@ -269,7 +268,6 @@ local function getCurrentWorld()
 	return setW("World 1")
 end
 
--- Deteksi kapasitas max hatch akun player (1, 3, atau 8)
 local function getMaxHatchCount()
 	if (os.clock() - maxHatchCache.at) < 2 then return maxHatchCache.val end
 	local best = maxHatchCache.val or 1
@@ -405,7 +403,6 @@ local function scanRemotes()
 	TapSimReborn.remoteCount = cnt
 end
 
--- ClientSequence sync & hook guard
 local function inspectSeqTable(tbl, out)
 	pcall(function()
 		for k, v in pairs(tbl) do
@@ -690,7 +687,6 @@ local function runDig()
 	end
 end
 
--- Live Player Stats
 local STAT_KEYS = { "rebirth", "coin", "gem", "tap", "click", "egg", "diamond", "token", "cash", "money" }
 local STAT_IGNORE = { expready = true, totemrebirthboost = true, clanluckbonus = true, clansecretluckbonus = true, ts2eggsopened = true }
 local STAT_PRIO = { "click", "tap", "coin", "gem", "diamond", "rebirth", "egg" }
@@ -872,7 +868,8 @@ local function drag(handle, target, onTap)
 end
 
 local function buildUI()
-	local pg = (gethui and gethui()) or coreGui
+	local okHui, hui = pcall(function() return gethui and gethui() end)
+	local pg = (okHui and hui) or coreGui
 	if pg:FindFirstChild(GUI_NAME) then pg[GUI_NAME]:Destroy() end
 
 	gui = mk("ScreenGui", { Name = GUI_NAME, ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, pg)
@@ -885,15 +882,13 @@ local function buildUI()
 	if ws.CurrentCamera then track(ws.CurrentCamera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)) end
 
 	local root = mk("Frame", { Size = UDim2.new(0, 620, 0, 302), Position = UDim2.new(0.5, -310, 0, 48), BackgroundTransparency = 1 }, gui)
-	local topPill = mk("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = C.top }, root)
-	uiRound(topPill, 16); uiStroke(topPill, C.brd, 1)
+	local topPill = uiStroke(uiRound(mk("Frame", { Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = C.top }, root), 16), C.brd, 1)
 
 	-- Kapsul Minimize Melayang (Avatar + Ping ms + FPS)
-	local miniPill = mk("TextButton", {
+	local miniPill = uiStroke(uiRound(mk("TextButton", {
 		Size = UDim2.new(0, 232, 0, 42), Position = UDim2.new(0.5, -116, 0, 10),
 		BackgroundColor3 = Color3.fromRGB(22, 13, 16), Text = "", AutoButtonColor = false, Visible = false
-	}, gui)
-	uiRound(miniPill, 21); uiStroke(miniPill, C.acc, 1.5)
+	}, gui), 21), C.acc, 1.5)
 
 	local mAv = uiRound(mk("Frame", { Size = UDim2.new(0, 30, 0, 30), Position = UDim2.new(0, 7, 0.5, -15), BackgroundColor3 = C.acc }, miniPill), 15)
 	uiRound(mk("ImageLabel", { Size = UDim2.new(1, -2, 1, -2), Position = UDim2.new(0, 1, 0, 1), BackgroundColor3 = C.card, ScaleType = Enum.ScaleType.Crop, Image = TapSimReborn.cfg.animeImg }, mAv), 14)
@@ -936,8 +931,7 @@ local function buildUI()
 	local tabScroll = mk("ScrollingFrame", { Size = UDim2.new(1, -20, 1, 0), Position = UDim2.new(0, 10, 0, 0), BackgroundTransparency = 1, ScrollBarThickness = 0, CanvasSize = UDim2.new(0, 690, 0, 0) }, topPill)
 	mk("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 5) }, tabScroll)
 
-	local win = mk("Frame", { Size = UDim2.new(1, 0, 0, 264), Position = UDim2.new(0, 0, 0, 38), BackgroundColor3 = C.bg, ClipsDescendants = true }, root)
-	uiRound(win, 12); uiStroke(win, C.brd, 1)
+	local win = uiStroke(uiRound(mk("Frame", { Size = UDim2.new(1, 0, 0, 264), Position = UDim2.new(0, 0, 0, 38), BackgroundColor3 = C.bg, ClipsDescendants = true }, root), 12), C.brd, 1)
 
 	local banner = mk("Frame", { Size = UDim2.new(0, 145, 1, 0), BackgroundColor3 = Color3.fromRGB(36, 14, 20), ClipsDescendants = true }, win)
 	mk("ImageLabel", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Crop, Image = TapSimReborn.cfg.animeImg }, banner)
@@ -945,7 +939,7 @@ local function buildUI()
 	mk("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.72), NumberSequenceKeypoint.new(0.55, 0.52), NumberSequenceKeypoint.new(1, 0.12) }) }, bShade)
 	mk("Frame", { Size = UDim2.new(0, 1, 1, 0), Position = UDim2.new(1, -1, 0, 0), BackgroundColor3 = C.brd, BorderSizePixel = 0 }, banner)
 	mk("TextLabel", { Size = UDim2.new(1, -16, 0, 16), Position = UDim2.new(0, 8, 1, -36), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, Text = "POTENT HUB", TextColor3 = C.txt, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left }, banner)
-	local bVer = mk("TextLabel", { Size = UDim2.new(1, -16, 0, 14), Position = UDim2.new(0, 8, 1, -20), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = "v3.4 • Remotes: " .. tostring(TapSimReborn.remoteCount), TextColor3 = C.acc, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left }, banner)
+	local bVer = mk("TextLabel", { Size = UDim2.new(1, -16, 0, 14), Position = UDim2.new(0, 8, 1, -20), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = "v3.5 • Remotes: " .. tostring(TapSimReborn.remoteCount), TextColor3 = C.acc, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left }, banner)
 
 	local right = mk("Frame", { Size = UDim2.new(1, -145, 1, 0), Position = UDim2.new(0, 145, 0, 0), BackgroundTransparency = 1 }, win)
 	local hdr = mk("Frame", { Size = UDim2.new(1, 0, 0, 42), BackgroundTransparency = 1 }, right)
@@ -957,31 +951,26 @@ local function buildUI()
 	mk("TextLabel", { Size = UDim2.new(0, 105, 0, 16), Position = UDim2.new(0, 44, 0, 6), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, Text = "PotentHub", TextColor3 = C.txt, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left }, hdr)
 	mk("TextLabel", { Size = UDim2.new(0, 105, 0, 13), Position = UDim2.new(0, 44, 0, 22), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = "Tap Sim Reborn", TextColor3 = C.sub, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left }, hdr)
 
-	local search = mk("TextBox", { Size = UDim2.new(0, 135, 0, 24), Position = UDim2.new(0, 148, 0, 9), BackgroundColor3 = C.inp, Font = Enum.Font.Gotham, PlaceholderText = "Search features...", PlaceholderColor3 = C.sub, Text = "", TextColor3 = C.txt, TextSize = 11, ClearTextOnFocus = false }, hdr)
-	uiRound(search, 6); uiStroke(search, C.brd, 1)
+	local search = uiStroke(uiRound(mk("TextBox", { Size = UDim2.new(0, 135, 0, 24), Position = UDim2.new(0, 148, 0, 9), BackgroundColor3 = C.inp, Font = Enum.Font.Gotham, PlaceholderText = "Search features...", PlaceholderColor3 = C.sub, Text = "", TextColor3 = C.txt, TextSize = 11, ClearTextOnFocus = false }, hdr), 6), C.brd, 1)
 	mk("UIPadding", { PaddingLeft = UDim.new(0, 8) }, search)
 
 	mk("TextLabel", { Size = UDim2.new(0, 88, 0, 14), Position = UDim2.new(1, -182, 0, 7), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, Text = lp.DisplayName, TextColor3 = C.txt, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Right }, hdr)
 	mk("TextLabel", { Size = UDim2.new(0, 88, 0, 12), Position = UDim2.new(1, -182, 0, 21), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = "ID: " .. tostring(lp.UserId), TextColor3 = C.sub, TextSize = 8, TextXAlignment = Enum.TextXAlignment.Right }, hdr)
 
-	local pAv = mk("ImageLabel", { Size = UDim2.new(0, 24, 0, 24), Position = UDim2.new(1, -88, 0, 9), BackgroundColor3 = C.card }, hdr)
-	uiRound(pAv, 12); uiStroke(pAv, C.brd, 1)
+	local pAv = uiStroke(uiRound(mk("ImageLabel", { Size = UDim2.new(0, 24, 0, 24), Position = UDim2.new(1, -88, 0, 9), BackgroundColor3 = C.card }, hdr), 12), C.brd, 1)
 	task.spawn(function()
 		local ok, img = pcall(players.GetUserThumbnailAsync, players, lp.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48)
 		if ok and img and pAv.Parent then pAv.Image = img end
 	end)
 	uiRound(mk("Frame", { Size = UDim2.new(0, 7, 0, 7), Position = UDim2.new(1, -56, 0, 18), BackgroundColor3 = C.grn }, hdr), 4)
 
-	local minB = mk("TextButton", { Size = UDim2.new(0, 22, 0, 22), Position = UDim2.new(1, -46, 0, 10), BackgroundColor3 = C.inp, Font = Enum.Font.GothamBold, Text = "-", TextColor3 = C.txt, TextSize = 13 }, hdr)
-	uiRound(minB, 5)
+	local minB = uiRound(mk("TextButton", { Size = UDim2.new(0, 22, 0, 22), Position = UDim2.new(1, -46, 0, 10), BackgroundColor3 = C.inp, Font = Enum.Font.GothamBold, Text = "-", TextColor3 = C.txt, TextSize = 13 }, hdr), 5)
 	track(minB.MouseButton1Click:Connect(function() setMinimized(true) end))
 
-	local clsB = mk("TextButton", { Size = UDim2.new(0, 22, 0, 22), Position = UDim2.new(1, -22, 0, 10), BackgroundColor3 = C.accDark, Font = Enum.Font.GothamBold, Text = "X", TextColor3 = C.txt, TextSize = 11 }, hdr)
-	uiRound(clsB, 5)
+	local clsB = uiRound(mk("TextButton", { Size = UDim2.new(0, 22, 0, 22), Position = UDim2.new(1, -22, 0, 10), BackgroundColor3 = C.accDark, Font = Enum.Font.GothamBold, Text = "X", TextColor3 = C.txt, TextSize = 11 }, hdr), 5)
 	track(clsB.MouseButton1Click:Connect(TapSimReborn.detach))
 
-	local badge = mk("TextLabel", { Size = UDim2.new(0, 78, 0, 20), Position = UDim2.new(0, 10, 0, 48), BackgroundColor3 = C.acc, Font = Enum.Font.GothamBold, Text = TapSimReborn.activeTab, TextColor3 = C.txt, TextSize = 10 }, right)
-	uiRound(badge, 5)
+	local badge = uiRound(mk("TextLabel", { Size = UDim2.new(0, 78, 0, 20), Position = UDim2.new(0, 10, 0, 48), BackgroundColor3 = C.acc, Font = Enum.Font.GothamBold, Text = TapSimReborn.activeTab, TextColor3 = C.txt, TextSize = 10 }, right), 5)
 	mk("TextLabel", { Size = UDim2.new(1, -102, 0, 20), Position = UDim2.new(0, 94, 0, 48), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = "Unified UI • Tap '-' to minimize to floating pill", TextColor3 = C.sub, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Right }, right)
 	local holder = mk("Frame", { Size = UDim2.new(1, -20, 1, -76), Position = UDim2.new(0, 10, 0, 72), BackgroundTransparency = 1 }, right)
 
@@ -998,8 +987,8 @@ local function buildUI()
 	end
 
 	for _, name in ipairs(TABS) do
-		local b = mk("TextButton", { Size = UDim2.new(0, 62, 0, 22), BackgroundColor3 = C.top, Font = Enum.Font.GothamBold, Text = name, TextColor3 = C.sub, TextSize = 10 }, tabScroll)
-		uiRound(b, 11); tBtns[name] = b
+		local b = uiRound(mk("TextButton", { Size = UDim2.new(0, 62, 0, 22), BackgroundColor3 = C.top, Font = Enum.Font.GothamBold, Text = name, TextColor3 = C.sub, TextSize = 10 }, tabScroll), 11)
+		tBtns[name] = b
 		track(b.MouseButton1Click:Connect(function() setTab(name) end))
 
 		local pgF = mk("ScrollingFrame", { Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, ScrollBarThickness = 3, ScrollBarImageColor3 = C.acc, CanvasSize = UDim2.new(0, 0, 0, 180), Visible = false }, holder)
@@ -1014,8 +1003,7 @@ local function buildUI()
 	end
 
 	local function card(tab, side, title)
-		local c = mk("Frame", { Size = UDim2.new(1, 0, 0, 36), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = C.card }, pages[tab][side])
-		uiRound(c, 8); uiStroke(c, C.brd, 1)
+		local c = uiStroke(uiRound(mk("Frame", { Size = UDim2.new(1, 0, 0, 36), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = C.card }, pages[tab][side]), 8), C.brd, 1)
 		mk("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 9), PaddingRight = UDim.new(0, 9) }, c)
 		mk("UIListLayout", { Padding = UDim.new(0, 6) }, c)
 		local tr = mk("Frame", { Size = UDim2.new(1, 0, 0, 15), BackgroundTransparency = 1 }, c)
@@ -1027,8 +1015,7 @@ local function buildUI()
 	local function toggle(c, tab, text, key, onChanged)
 		local row = mk("Frame", { Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1 }, c)
 		mk("TextLabel", { Size = UDim2.new(1, -42, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = text, TextColor3 = C.txt, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left }, row)
-		local pill = mk("TextButton", { Size = UDim2.new(0, 34, 0, 18), Position = UDim2.new(1, -34, 0.5, -9), Text = "" }, row)
-		uiRound(pill, 9)
+		local pill = uiRound(mk("TextButton", { Size = UDim2.new(0, 34, 0, 18), Position = UDim2.new(1, -34, 0.5, -9), Text = "" }, row), 9)
 		local knob = uiRound(mk("Frame", { Size = UDim2.new(0, 12, 0, 12), BackgroundColor3 = Color3.fromRGB(248, 248, 248) }, pill), 6)
 		local function sync(inst)
 			local on = TapSimReborn.cfg[key]
@@ -1048,8 +1035,7 @@ local function buildUI()
 	end
 
 	local function drop(c, tab, text, key, opts, onChanged)
-		local box = mk("TextButton", { Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = C.inp, Text = "" }, c)
-		uiRound(box, 6); uiStroke(box, C.brd, 1)
+		local box = uiStroke(uiRound(mk("TextButton", { Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = C.inp, Text = "" }, c), 6), C.brd, 1)
 		mk("TextLabel", { Size = UDim2.new(0.48, 0, 1, 0), Position = UDim2.new(0, 7, 0, 0), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = text, TextColor3 = C.sub, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left }, box)
 		local vl = mk("TextLabel", { Size = UDim2.new(0.52, -8, 1, 0), Position = UDim2.new(0.48, 0, 0, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextColor3 = C.acc, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Right }, box)
 		local curOpts, idx = opts, 1
@@ -1099,8 +1085,7 @@ local function buildUI()
 	end
 
 	local function btn(c, text, cb)
-		local b = mk("TextButton", { Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = C.inp, Font = Enum.Font.GothamBold, Text = text, TextColor3 = C.txt, TextSize = 10 }, c)
-		uiRound(b, 6); uiStroke(b, C.brd, 1)
+		local b = uiStroke(uiRound(mk("TextButton", { Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = C.inp, Font = Enum.Font.GothamBold, Text = text, TextColor3 = C.txt, TextSize = 10 }, c), 6), C.brd, 1)
 		track(b.MouseButton1Click:Connect(function()
 			tween(b, 0.08, { BackgroundColor3 = C.acc })
 			task.delay(0.12, function() if b.Parent then tween(b, 0.12, { BackgroundColor3 = C.inp }) end end)
@@ -1123,7 +1108,7 @@ local function buildUI()
 	local inf = lbl(cM2, "Status: Ready\nDetected Remotes: " .. tostring(TapSimReborn.remoteCount) .. "/10", 30)
 	btn(cM2, "Manual Re-Scan Remotes", function()
 		clearCaches(); scanRemotes(); pcall(findTapSeqTargets)
-		bVer.Text = "v3.4 • Remotes: " .. tostring(TapSimReborn.remoteCount)
+		bVer.Text = "v3.5 • Remotes: " .. tostring(TapSimReborn.remoteCount)
 		inf.Text = "Status: Re-scanned\nDetected Remotes: " .. tostring(TapSimReborn.remoteCount) .. "/10"
 	end)
 
