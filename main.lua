@@ -1,4 +1,4 @@
--- PotentHub | Tap Simulator Reborn (v3.5)
+-- PotentHub | Tap Simulator Reborn (v3.7)
 if not shared then return warn("No shared, no script.") end
 
 pcall(function()
@@ -13,18 +13,93 @@ if shared.TapSimReborn and type(shared.TapSimReborn.detach) == "function" then
 	pcall(shared.TapSimReborn.detach)
 end
 
+local PET_RARITIES = {
+	"Common",
+	"Uncommon",
+	"Rare",
+	"Epic",
+	"Legendary",
+	"Mythical",
+	"Godly",
+	"Secret I",
+	"Secret II",
+	"Secret III",
+	"Exclusive",
+	"Other"
+}
+
+local KNOWN_RARITY_SET = {}
+for _, r in ipairs(PET_RARITIES) do
+	KNOWN_RARITY_SET[r] = true
+end
+
 local TapSimReborn = {
-	running = false, minimized = false, activeTab = "Main",
+	running = false, minimized = false, activeTab = "Main", activePetSubTab = "Lock",
 	conns = {}, threads = {}, searchItems = {}, remotes = {},
 	remoteCount = 0, tapSeq = 0, tapSeqSynced = false, lastSyncClick = 0, hatchSeq = 1,
+	cachedPets = nil,
 	equipState = { needsEquip = false, lastMode = nil, lastEggs = 0, lastCrafts = 0 },
 	stats = { start = os.time(), taps = 0, eggs = 0, crafts = 0, treasures = 0, rebirths = 0 },
+	petManager = {
+		batchSize = 15,
+		statusText = "Idle",
+		lockAction = "Lock",
+		lockFailStreak = 0,
+		autoLock = {
+			enabled = false,
+			rarities = {
+				["Common"] = false,
+				["Uncommon"] = false,
+				["Rare"] = false,
+				["Epic"] = false,
+				["Legendary"] = false,
+				["Mythical"] = false,
+				["Godly"] = true,
+				["Secret I"] = true,
+				["Secret II"] = true,
+				["Secret III"] = true,
+				["Exclusive"] = true,
+				["Other"] = false
+			},
+			variants = {
+				["Golden"] = false,
+				["Diamond"] = false,
+				["Rainbow"] = true,
+				["All Mutated"] = true
+			}
+		},
+		autoDelete = {
+			enabled = false,
+			protectEnchanted = true,
+			rarities = {
+				["Common"] = true,
+				["Uncommon"] = true,
+				["Rare"] = true,
+				["Epic"] = true,
+				["Legendary"] = false,
+				["Mythical"] = false,
+				["Godly"] = false,
+				["Secret I"] = false,
+				["Secret II"] = false,
+				["Secret III"] = false,
+				["Exclusive"] = false,
+				["Other"] = false
+			},
+			variants = {
+				["Normal"] = true,
+				["Golden"] = false,
+				["Diamond"] = false,
+				["Rainbow"] = false,
+				["All Mutated"] = false
+			}
+		}
+	},
 	cfg = {
 		animeImg = "rbxthumb://type=Asset&id=7229442422&w=420&h=420",
 		autoTap = false, autoRebirth = false, rebirthWorld = "World 1",
 		rebirthAmt = "+1", rebirthAmtW1 = "+1", rebirthAmtW2 = "+1", rebirthDelay = 0.5,
 		autoHatch = false, hatchWorld = "World 1", hatchIsland = "Spawn island", egg = "Basic", hatchMode = "Single",
-		autoEquip = false, equipMode = "Money", autoDelete = false, delRarity = "Common, Rare",
+		autoEquip = false, equipMode = "Money",
 		autoGold = false, autoDiamond = false, autoRainbow = false, copies = 5,
 		autoTreasure = false, autoDig = false, autoSkill = false, autoGem = false, autoZone = false,
 		autoQuest = false, autoOffline = false, autoGift = false,
@@ -43,7 +118,7 @@ local DIG_KEYS = { "dig", "treasure", "chest", "shovel", "excavat", "buried" }
 
 local EGG_CATALOG = {
 	["World 1"] = {
-		{ "Spawn island", { "Basic", "Spotted", "Spiked", "Thanksgiving Egg" } },
+		{ "Spawn island", { "Basic", "Spotted", "Spiked", "Thanksgiving" } },
 		{ "Sky island", { "Nimbus", "Sky" } },
 		{ "Autumn island", { "Pumpkin" } },
 		{ "Mushroom island", { "Mycelium", "Mushroom" } },
@@ -52,7 +127,7 @@ local EGG_CATALOG = {
 		{ "Shadow realm", { "Void" } },
 		{ "Volcano island", { "Volcanic", "Draconic" } },
 		{ "Heaven island", { "Heaven" } },
-		{ "Thanksgiving Event", { "Thanksgiving Egg" } }
+		{ "Thanksgiving Event", { "Thanksgiving" } }
 	},
 	["World 2"] = {
 		{ "Rift Spawn", { "Grove egg", "Rift egg" } },
@@ -76,7 +151,7 @@ local REMOTE_RULES = {
 	{ "rebirth", { "rebirthrequested", "requestrebirth", "rebirth" } },
 	{ "hatch", { "egghatchrequested", "hatch", "egg" } },
 	{ "equip", { "petactionrequested", "equip" } },
-	{ "delPet", { "delete", "sellpet" } },
+	{ "delPet", { "deletepet", "sellpet", "multidelete" } },
 	{ "craft", { "craft", "golden", "rainbow", "diamond" } },
 	{ "dig", { "dig", "shovel", "excavat" } },
 	{ "treasure", { "treasure", "chest", "thanksgiving" } },
@@ -86,8 +161,9 @@ local REMOTE_RULES = {
 
 local C = {
 	bg = Color3.fromRGB(20, 12, 15), top = Color3.fromRGB(25, 15, 19), card = Color3.fromRGB(30, 18, 22),
-	inp = Color3.fromRGB(42, 25, 31), brd = Color3.fromRGB(68, 37, 46), acc = Color3.fromRGB(238, 76, 86),
-	accDark = Color3.fromRGB(165, 42, 52), txt = Color3.fromRGB(246, 241, 243), sub = Color3.fromRGB(172, 148, 156),
+	inp = Color3.fromRGB(42, 25, 31), opt = Color3.fromRGB(23, 14, 17), brd = Color3.fromRGB(68, 37, 46),
+	acc = Color3.fromRGB(238, 76, 86), accDark = Color3.fromRGB(165, 42, 52),
+	txt = Color3.fromRGB(246, 241, 243), sub = Color3.fromRGB(172, 148, 156),
 	off = Color3.fromRGB(66, 56, 60), grn = Color3.fromRGB(68, 214, 124), amb = Color3.fromRGB(245, 178, 56)
 }
 
@@ -97,6 +173,7 @@ local uis = game:GetService("UserInputService")
 local tweenService = game:GetService("TweenService")
 local runService = game:GetService("RunService")
 local statsService = game:GetService("Stats")
+local marketplace = game:GetService("MarketplaceService")
 local vim = game:GetService("VirtualInputManager")
 local http = game:GetService("HttpService")
 local ws = game:GetService("Workspace")
@@ -107,7 +184,8 @@ local gui, markerPart, tapSeqTargets, lastTreasureTp = nil, nil, nil, nil
 local eggCache = { name = nil, part = nil }
 local treasureCache = { part = nil, at = 0 }
 local worldCache = { val = "World 1", at = 0 }
-local maxHatchCache = { val = 1, at = 0 }
+local maxHatchCache = { val = 3, at = 0 }
+local gpOwnershipCache = {}
 
 local function track(c) table.insert(TapSimReborn.conns, c); return c end
 local function loop(fn) local t = task.spawn(fn); table.insert(TapSimReborn.threads, t); return t end
@@ -198,19 +276,22 @@ local function clearCaches()
 	treasureCache.part, treasureCache.at = nil, 0
 	worldCache.at, maxHatchCache.at = 0, 0
 	lastTreasureTp, tapSeqTargets = nil, nil
+	TapSimReborn.cachedPets = nil
 end
 
 local function findEggPart(eggName)
 	if type(eggName) ~= "string" or eggName == "" then return nil end
 	if eggCache.name == eggName and eggCache.part and eggCache.part.Parent then return eggCache.part end
-	local low, fb, char = string.lower(eggName), nil, lp.Character
+	local low = string.lower(eggName)
+	local alt = string.find(low, "egg", 1, true) and low or (low .. " egg")
+	local fb, char = nil, lp.Character
 	for _, o in ipairs(ws:GetDescendants()) do
 		if not (char and o:IsDescendantOf(char)) then
 			local nl = string.lower(o.Name)
-			if nl == low then
+			if nl == low or nl == alt then
 				local p = partOf(o)
 				if p then eggCache.name, eggCache.part = eggName, p; return p end
-			elseif not fb and string.find(nl, low, 1, true) then
+			elseif not fb and (string.find(nl, low, 1, true) or string.find(nl, alt, 1, true)) then
 				fb = partOf(o)
 			end
 		end
@@ -268,36 +349,42 @@ local function getCurrentWorld()
 	return setW("World 1")
 end
 
+local function ownsPass(gpId)
+	if type(gpId) ~= "number" or gpId <= 0 then return false end
+	if gpOwnershipCache[gpId] ~= nil then return gpOwnershipCache[gpId] end
+	local ok, owned = pcall(marketplace.UserOwnsGamePassAsync, marketplace, lp.UserId, gpId)
+	gpOwnershipCache[gpId] = (ok and owned == true)
+	return gpOwnershipCache[gpId]
+end
+
 local function getMaxHatchCount()
 	if (os.clock() - maxHatchCache.at) < 2 then return maxHatchCache.val end
-	local best = maxHatchCache.val or 1
-	local function add(n)
-		if type(n) == "number" and n > best and n <= 16 then best = math.floor(n) end
-	end
+	local count = 3
+	local octoKeys = { "octo", "eightegg", "8egg", "hatch8", "8x" }
 
 	for name, val in pairs(lp:GetAttributes()) do
 		local low = string.lower(name)
-		if type(val) == "number" and (string.find(low, "maxegg", 1, true) or string.find(low, "maxhatch", 1, true) or string.find(low, "hatchcount", 1, true) or string.find(low, "multihatch", 1, true)) then
-			add(val)
-		elseif val == true then
-			if string.find(low, "octo", 1, true) or string.find(low, "eight", 1, true) or string.find(low, "8egg", 1, true) then add(8)
-			elseif string.find(low, "triple", 1, true) or string.find(low, "three", 1, true) or string.find(low, "3egg", 1, true) then add(3) end
+		if type(val) == "number" and val >= 8 and (string.find(low, "egg", 1, true) or string.find(low, "hatch", 1, true)) then
+			count = 8
+		elseif val == true and hasKw(low, octoKeys) then
+			count = 8
 		end
 	end
 
-	for _, o in ipairs(lp:GetDescendants()) do
-		if not o:FindFirstAncestorOfClass("PlayerGui") then
-			local low = string.lower(o.Name)
-			if (o:IsA("IntValue") or o:IsA("NumberValue")) and (string.find(low, "maxegg", 1, true) or string.find(low, "maxhatch", 1, true) or string.find(low, "hatchcount", 1, true)) then
-				add(o.Value)
-			elseif o:IsA("BoolValue") and o.Value == true then
-				if string.find(low, "octo", 1, true) or string.find(low, "eight", 1, true) or string.find(low, "8egg", 1, true) then add(8)
-				elseif string.find(low, "triple", 1, true) or string.find(low, "three", 1, true) or string.find(low, "3egg", 1, true) then add(3) end
+	if count < 8 then
+		for _, o in ipairs(lp:GetDescendants()) do
+			if not o:FindFirstAncestorOfClass("PlayerGui") then
+				local low = string.lower(o.Name)
+				if (o:IsA("IntValue") or o:IsA("NumberValue")) and o.Value >= 8 and (string.find(low, "egg", 1, true) or string.find(low, "hatch", 1, true)) then
+					count = 8; break
+				elseif o:IsA("BoolValue") and o.Value == true and hasKw(low, octoKeys) then
+					count = 8; break
+				end
 			end
 		end
 	end
 
-	if getgc then
+	if count < 8 and getgc then
 		local ok, list = pcall(getgc, true)
 		if ok and type(list) == "table" then
 			for _, obj in ipairs(list) do
@@ -306,32 +393,40 @@ local function getMaxHatchCount()
 						for k, v in pairs(obj) do
 							if type(k) == "string" then
 								local kl = string.lower(k)
-								if type(v) == "number" and (kl == "maxeggs" or kl == "maxhatch" or kl == "egghatchcount" or kl == "hatchcount") then add(v) end
+								if type(v) == "number" and v >= 8 and (kl == "maxeggs" or kl == "maxhatch" or kl == "egghatchcount" or kl == "hatchcount") then
+									count = 8
+								elseif v == true and hasKw(kl, octoKeys) then
+									count = 8
+								elseif type(v) == "number" and v > 10000 and hasKw(kl, octoKeys) and ownsPass(v) then
+									count = 8
+								end
 							end
 						end
 					end)
+					if count == 8 then break end
 				end
 			end
 		end
 	end
 
-	local pg = lp:FindFirstChildOfClass("PlayerGui")
-	if pg then
-		for _, g in ipairs(pg:GetDescendants()) do
-			if (g:IsA("TextLabel") or g:IsA("TextButton")) and g.Visible then
-				local t = string.lower(g.Text or "")
-				local par = g.Parent
-				local locked = par and (par:FindFirstChild("Lock", true) or par:FindFirstChild("Robux", true))
-				if not locked then
-					if t == "8x" or t == "octo" or string.find(t, "hatch 8", 1, true) then add(8)
-					elseif t == "3x" or t == "triple" or string.find(t, "hatch 3", 1, true) then add(3) end
+	if count < 8 then
+		local pg = lp:FindFirstChildOfClass("PlayerGui")
+		if pg then
+			for _, g in ipairs(pg:GetDescendants()) do
+				if (g:IsA("TextLabel") or g:IsA("TextButton")) and g.Visible then
+					local t = string.lower(g.Text or "")
+					local par = g.Parent
+					local locked = par and (par:FindFirstChild("Lock", true) or par:FindFirstChild("Locked", true) or par:FindFirstChild("Robux", true))
+					if not locked and (t == "8x" or t == "octo" or string.find(t, "hatch 8", 1, true) or string.find(t, "open 8", 1, true)) then
+						count = 8; break
+					end
 				end
 			end
 		end
 	end
 
-	maxHatchCache.val, maxHatchCache.at = best, os.clock()
-	return best
+	maxHatchCache.val, maxHatchCache.at = count, os.clock()
+	return count
 end
 
 local function sendWebhook(title, desc)
@@ -544,40 +639,333 @@ local function onAutoEquipToggled(on)
 	if on then doEquipBest() end
 end
 
+-- ============================================================================
+-- DETEKSI INVENTORY LIVE MILIK LOCALPLAYER (UNIVERSAL SEMUA PLAYER)
+-- ============================================================================
+local function isPetDictionary(tbl)
+	if type(tbl) ~= "table" then return false end
+	for k, v in pairs(tbl) do
+		if type(k) == "string"
+			and k:match("^%x+%-%x+%-%x+%-%x+%-%x+$")
+			and type(v) == "table"
+			and rawget(v, "Id") == k
+			and rawget(v, "Name") ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+local function findInNestedTable(root, depth)
+	if type(root) ~= "table" or depth > 4 then return nil end
+	if isPetDictionary(root) then return root end
+	for _, v in pairs(root) do
+		if type(v) == "table" then
+			local found = findInNestedTable(v, depth + 1)
+			if found then return found end
+		end
+	end
+	return nil
+end
+
+local function getMyPetsTable()
+	if TapSimReborn.cachedPets and type(TapSimReborn.cachedPets) == "table" then
+		return TapSimReborn.cachedPets
+	end
+
+	local controllers = repStorage:FindFirstChild("Controllers")
+
+	-- Jalur 1: DataController -> Replica.Data
+	local dataMod = controllers
+		and controllers:FindFirstChild("Core")
+		and controllers.Core:FindFirstChild("DataController")
+
+	if dataMod then
+		local ok, dataCtrl = pcall(require, dataMod)
+		if ok and type(dataCtrl) == "table" and type(dataCtrl.GetReplica) == "function" then
+			local rOk, replica = pcall(dataCtrl.GetReplica, dataCtrl)
+			if rOk and type(replica) == "table" and type(replica.Data) == "table" then
+				local found = findInNestedTable(replica.Data, 1)
+				if found then
+					TapSimReborn.cachedPets = found
+					return TapSimReborn.cachedPets
+				end
+			end
+		end
+	end
+
+	-- Jalur 2: Cocokkan UUID aktif milik LocalPlayer dari InventoryController (aman rawget)
+	local invMod = controllers
+		and controllers:FindFirstChild("Pets")
+		and controllers.Pets:FindFirstChild("InventoryController")
+
+	if invMod and debug and debug.getupvalues and getgc then
+		local ok, inv = pcall(require, invMod)
+		local sampleUUID = nil
+		if ok and type(inv) == "table" and type(inv.Start) == "function" then
+			for _, up in pairs(debug.getupvalues(inv.Start)) do
+				if type(up) == "table" then
+					for k, v in pairs(up) do
+						if type(k) == "string" and k:match("^%x+%-%x+%-%x+%-%x+%-%x+$") and v == true then
+							sampleUUID = k
+							break
+						end
+					end
+				end
+				if sampleUUID then break end
+			end
+		end
+
+		if sampleUUID then
+			local okGc, list = pcall(getgc, true)
+			if okGc and type(list) == "table" then
+				for _, obj in ipairs(list) do
+					if type(obj) == "table" then
+						local entry = rawget(obj, sampleUUID)
+						if type(entry) == "table" and rawget(entry, "Id") == sampleUUID then
+							TapSimReborn.cachedPets = obj
+							return TapSimReborn.cachedPets
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return nil
+end
+
+-- ============================================================================
+-- LOGIKA FILTER RARITY, VARIAN & MUTATED (AUTO LOCK & AUTO DELETE)
+-- ============================================================================
+local function normalizeRarity(rawRarity)
+	local r = tostring(rawRarity or "Common")
+	return KNOWN_RARITY_SET[r] and r or "Other"
+end
+
+local function normalizeTier(rawTier)
+	local t = tostring(rawTier or "Normal")
+	if t == "Gold" or t == "Golden" then
+		return "Golden"
+	elseif t == "Diamond" then
+		return "Diamond"
+	elseif t == "Rainbow" then
+		return "Rainbow"
+	elseif t == "Normal" then
+		return "Normal"
+	end
+	return t
+end
+
+local function isPetMutated(pet)
+	local mut = rawget(pet, "Mutation")
+	if mut ~= nil then
+		local mutStr = tostring(mut)
+		if mutStr ~= "" and mutStr ~= "None" and mutStr ~= "Normal" and mutStr ~= "false" then
+			return true
+		end
+	end
+	local tier = normalizeTier(rawget(pet, "Tier"))
+	return (tier ~= "Normal" and tier ~= "Golden" and tier ~= "Diamond" and tier ~= "Rainbow")
+end
+
+local function matchesAutoLockFilter(pet)
+	if type(pet) ~= "table" then return false end
+	local pm = TapSimReborn.petManager
+	local rarity = normalizeRarity(rawget(pet, "Rarity"))
+	local tier = normalizeTier(rawget(pet, "Tier"))
+	local mutated = isPetMutated(pet)
+
+	if pm.autoLock.rarities[rarity] then
+		return true
+	end
+	if mutated and pm.autoLock.variants["All Mutated"] then
+		return true
+	end
+	if tier ~= "Normal" and pm.autoLock.variants[tier] then
+		return true
+	end
+	return false
+end
+
+local function shouldLockPet(pet)
+	if type(pet) ~= "table" then return false end
+	if rawget(pet, "Locked") == true then return false end
+	return matchesAutoLockFilter(pet)
+end
+
+local function shouldDeletePet(pet)
+	if type(pet) ~= "table" then return false end
+	local pm = TapSimReborn.petManager
+
+	-- Proteksi mutlak
+	if rawget(pet, "Equip") == true then return false end
+	if rawget(pet, "Locked") == true then return false end
+	if pm.autoLock.enabled and matchesAutoLockFilter(pet) then
+		return false
+	end
+
+	if pm.autoDelete.protectEnchanted then
+		if rawget(pet, "Enchant") ~= nil or rawget(pet, "Enchant2") ~= nil then
+			return false
+		end
+	end
+
+	local rarity = normalizeRarity(rawget(pet, "Rarity"))
+	if not pm.autoDelete.rarities[rarity] then
+		return false
+	end
+
+	if isPetMutated(pet) then
+		return pm.autoDelete.variants["All Mutated"] == true
+	end
+
+	local tier = normalizeTier(rawget(pet, "Tier"))
+	return pm.autoDelete.variants[tier] == true
+end
+
+local function firePetBatch(ids, actionName)
+	local rem = getRemote("equip")
+	if not rem then return end
+	local pm = TapSimReborn.petManager
+	for i = 1, #ids, pm.batchSize do
+		local batchIds = {}
+		for j = i, math.min(i + pm.batchSize - 1, #ids) do
+			table.insert(batchIds, ids[j])
+		end
+		if #batchIds > 0 then
+			fire(rem, {
+				PetIds = batchIds,
+				Action = actionName,
+				Batch = 1
+			})
+			task.wait(0.25)
+		end
+	end
+end
+
+local function runAutoLockStep(forceManual)
+	local pm = TapSimReborn.petManager
+	if not forceManual and not pm.autoLock.enabled then return 0 end
+	local pets = getMyPetsTable()
+	if not pets then return 0 end
+
+	local toLock = {}
+	for uuid, petData in pairs(pets) do
+		if type(uuid) == "string" and shouldLockPet(petData) then
+			table.insert(toLock, uuid)
+		end
+	end
+
+	if #toLock > 0 then
+		pm.statusText = "Locking (" .. tostring(#toLock) .. ")..."
+		local sampleId = toLock[1]
+		firePetBatch(toLock, pm.lockAction)
+
+		task.wait(0.35)
+		local checkPet = rawget(pets, sampleId)
+		if type(checkPet) == "table" and rawget(checkPet, "Locked") ~= true then
+			pm.lockFailStreak = pm.lockFailStreak + 1
+			if pm.lockFailStreak >= 2 and pm.lockAction == "Lock" then
+				pm.lockAction = "ToggleLock"
+				pm.lockFailStreak = 0
+			end
+		else
+			pm.lockFailStreak = 0
+		end
+	end
+
+	return #toLock
+end
+
+local function runAutoDeleteStep(forceManual)
+	local pm = TapSimReborn.petManager
+	if not forceManual and not pm.autoDelete.enabled then return 0 end
+	local pets = getMyPetsTable()
+	if not pets then return 0 end
+
+	local toDelete = {}
+	for uuid, petData in pairs(pets) do
+		if type(uuid) == "string" and shouldDeletePet(petData) then
+			table.insert(toDelete, uuid)
+		end
+	end
+
+	if #toDelete > 0 then
+		pm.statusText = "Deleting (" .. tostring(#toDelete) .. ")..."
+		firePetBatch(toDelete, "Delete")
+	end
+
+	return #toDelete
+end
+
 local function scanPets()
+	local myPets = getMyPetsTable()
+	if myPets then
+		local out = {}
+		for uuid, p in pairs(myPets) do
+			if type(uuid) == "string" and type(p) == "table" then
+				table.insert(out, {
+					name = tostring(rawget(p, "Name") or rawget(p, "Nickname") or uuid),
+					tier = rawget(p, "Tier") or "Normal",
+					rarity = tostring(rawget(p, "Rarity") or "Common"),
+					uid = uuid,
+					locked = rawget(p, "Locked") == true,
+					equipped = rawget(p, "Equip") == true,
+					mutated = isPetMutated(p)
+				})
+			end
+		end
+		return out
+	end
+
 	local out, seen = {}, {}
 	if not getgc then return out end
 	local ok, list = pcall(getgc, true)
 	if not ok or type(list) ~= "table" then return out end
 	for _, it in ipairs(list) do
 		if typeof(it) == "table" then
-			local okP, name, tier, uid, locked = pcall(function()
+			local okP, name, tier, rarity, uid, locked, equipped, mutated = pcall(function()
 				return rawget(it, "Name") or rawget(it, "PetName") or rawget(it, "Id"),
-					rawget(it, "Tier") or rawget(it, "Type") or rawget(it, "RarityType") or "Normal",
-					rawget(it, "UID") or rawget(it, "UUID") or rawget(it, "Key"), rawget(it, "Locked")
+					rawget(it, "Tier") or rawget(it, "Type") or "Normal",
+					rawget(it, "Rarity") or rawget(it, "PetRarity") or "Common",
+					rawget(it, "Id") or rawget(it, "UID") or rawget(it, "UUID"),
+					rawget(it, "Locked") or rawget(it, "IsLocked"),
+					rawget(it, "Equip") or rawget(it, "Equipped"),
+					rawget(it, "Mutation") or rawget(it, "Mutated")
 			end)
-			if okP and typeof(name) == "string" and uid and not locked and not seen[uid] then
+			if okP and typeof(name) == "string" and uid and not seen[uid] then
 				seen[uid] = true
-				table.insert(out, { name = name, tier = tier, uid = uid })
+				table.insert(out, {
+					name = name, tier = tier, rarity = tostring(rarity),
+					uid = uid, locked = locked == true, equipped = equipped == true,
+					mutated = (mutated ~= nil and mutated ~= false and mutated ~= "" and mutated ~= "None")
+				})
 			end
 		end
 	end
 	return out
 end
 
+local function isNormalTier(t)
+	return t == nil or t == "Normal" or t == "Basic" or t == 1 or t == 0
+end
+
 local function craftPets(target, pets)
-	if not getgc or not TapSimReborn.remotes.craft then return end
+	if not TapSimReborn.remotes.craft then return end
 	pets = pets or scanPets()
 	local need, buckets = math.max(1, tonumber(TapSimReborn.cfg.copies) or 5), {}
 	for _, p in ipairs(pets) do
-		local t = p.tier
-		local okT = (target == "Gold" and (t == "Normal" or t == "Basic" or t == 1))
-			or (target == "Diamond" and (t == "Gold" or t == "Golden" or t == 2))
-			or (target == "Rainbow" and (t == "Diamond" or t == 3))
-		if okT then
-			local k = p.name .. "_" .. tostring(t)
-			buckets[k] = buckets[k] or {}
-			table.insert(buckets[k], p.uid)
+		if not p.locked then
+			local t = p.tier
+			local okT = (target == "Gold" and isNormalTier(t))
+				or (target == "Diamond" and (t == "Gold" or t == "Golden" or t == 2))
+				or (target == "Rainbow" and (t == "Diamond" or t == 3))
+			if okT then
+				local k = p.name .. "_" .. tostring(t)
+				buckets[k] = buckets[k] or {}
+				table.insert(buckets[k], p.uid)
+			end
 		end
 	end
 	for _, uids in pairs(buckets) do
@@ -687,7 +1075,7 @@ local function runDig()
 	end
 end
 
-local STAT_KEYS = { "rebirth", "coin", "gem", "tap", "click", "egg", "diamond", "token", "cash", "money" }
+local STAT_KEYS = { "rebirth", "coin", "gem", "tap", "click", "egg", "diamond", "token", "cash", "money", "ticket" }
 local STAT_IGNORE = { expready = true, totemrebirthboost = true, clanluckbonus = true, clansecretluckbonus = true, ts2eggsopened = true }
 local STAT_PRIO = { "click", "tap", "coin", "gem", "diamond", "rebirth", "egg" }
 local SUFFIX = { "", "K", "M", "B", "T", "QD", "QN", "SX", "SP", "OC", "NO", "DC" }
@@ -731,6 +1119,21 @@ local function discoverStats()
 			addStat(o:GetFullName(), lbl, function() return o.Value end)
 		end
 	end
+	if #statEntries == 0 then
+		local pg = lp:FindFirstChildOfClass("PlayerGui")
+		if pg then
+			for _, g in ipairs(pg:GetDescendants()) do
+				if g:IsA("TextLabel") and g.Visible and not g:FindFirstAncestor(GUI_NAME) then
+					local par = g.Parent
+					local ctx = string.lower(g.Name .. " " .. (par and par.Name or ""))
+					if hasKw(ctx, { "click", "tap", "coin", "gem", "diamond", "rebirth", "egg" }) and string.match(g.Text or "", "%d") then
+						local lbl = (par and par.Name ~= "Frame" and par.Name ~= "Holder") and par.Name or g.Name
+						addStat("hud:" .. g:GetFullName(), lbl, function() return g.Text end)
+					end
+				end
+			end
+		end
+	end
 	return #statEntries
 end
 
@@ -745,13 +1148,14 @@ local function deepScanGC()
 	end
 	statEntries = kept
 	local per, added = {}, 0
+	local keys = { "Clicks", "TotalClicks", "Taps", "TotalTaps", "Coins", "Gems", "Diamonds", "Rebirths", "TotalRebirths", "Eggs", "EggsHatched", "TotalEggs", "Tokens", "Tickets" }
 	for _, obj in ipairs(list) do
 		if typeof(obj) == "table" then
-			for _, key in ipairs({ "Clicks", "Taps", "Coins", "Gems", "Diamonds", "Rebirths", "Eggs" }) do
-				local okv, v = pcall(rawget, obj, key)
-				if okv and type(v) == "number" and (per[key] or 0) < 2 then
+			for _, key in ipairs(keys) do
+				local okv, v = pcall(function() return rawget(obj, key) end)
+				if okv and (type(v) == "number" or (type(v) == "string" and string.match(v, "^%d"))) and (per[key] or 0) < 2 then
 					per[key] = (per[key] or 0) + 1
-					local lbl = key .. " #" .. per[key]
+					local lbl = (per[key] == 1) and key or (key .. " #" .. per[key])
 					addStat("gc:" .. lbl, lbl, function() return rawget(obj, key) end)
 					added = added + 1
 				end
@@ -778,7 +1182,7 @@ local function getStatText(limit, sep)
 			table.insert(rows, { sc = sc, label = e.label, text = text })
 		end
 	end
-	if #rows == 0 then return "Stat belum ditemukan.\nTekan Rescan Stats / Deep Scan (GC)." end
+	if #rows == 0 then return "Stat belum ditemukan.\nTekan Rescan Stats atau Deep Scan (GC)." end
 	table.sort(rows, function(a, b) return (a.sc ~= b.sc) and (a.sc < b.sc) or (a.label < b.label) end)
 	local out = {}
 	for i, r in ipairs(rows) do
@@ -794,9 +1198,17 @@ local function startLoops()
 	loop(function() while TapSimReborn.running do if TapSimReborn.cfg.autoHatch then doHatch() end; task.wait(0.25) end end)
 	loop(function()
 		while TapSimReborn.running do
-			local cfg, st = TapSimReborn.cfg, TapSimReborn.equipState
-			if cfg.autoEquip and (st.needsEquip or st.lastMode ~= cfg.equipMode or TapSimReborn.stats.eggs > st.lastEggs or TapSimReborn.stats.crafts > st.lastCrafts) then doEquipBest() end
-			if cfg.autoDelete and TapSimReborn.remotes.delPet then fire(TapSimReborn.remotes.delPet, cfg.delRarity) end
+			local cfg, st, pm = TapSimReborn.cfg, TapSimReborn.equipState, TapSimReborn.petManager
+			if cfg.autoEquip and (st.needsEquip or st.lastMode ~= cfg.equipMode or TapSimReborn.stats.eggs > st.lastEggs or TapSimReborn.stats.crafts > st.lastCrafts) then
+				doEquipBest()
+			end
+			if pm.autoLock.enabled or pm.autoDelete.enabled then
+				pm.statusText = "Idle"
+				pcall(runAutoLockStep, false)
+				pcall(runAutoDeleteStep, false)
+			else
+				pm.statusText = "Idle"
+			end
 			if cfg.autoGold or cfg.autoDiamond or cfg.autoRainbow then
 				local pets = scanPets()
 				if cfg.autoGold then craftPets("Gold", pets) end
@@ -939,7 +1351,7 @@ local function buildUI()
 	mk("UIGradient", { Rotation = 90, Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.72), NumberSequenceKeypoint.new(0.55, 0.52), NumberSequenceKeypoint.new(1, 0.12) }) }, bShade)
 	mk("Frame", { Size = UDim2.new(0, 1, 1, 0), Position = UDim2.new(1, -1, 0, 0), BackgroundColor3 = C.brd, BorderSizePixel = 0 }, banner)
 	mk("TextLabel", { Size = UDim2.new(1, -16, 0, 16), Position = UDim2.new(0, 8, 1, -36), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, Text = "POTENT HUB", TextColor3 = C.txt, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left }, banner)
-	local bVer = mk("TextLabel", { Size = UDim2.new(1, -16, 0, 14), Position = UDim2.new(0, 8, 1, -20), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = "v3.5 • Remotes: " .. tostring(TapSimReborn.remoteCount), TextColor3 = C.acc, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left }, banner)
+	local bVer = mk("TextLabel", { Size = UDim2.new(1, -16, 0, 14), Position = UDim2.new(0, 8, 1, -20), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = "v3.7 • Remotes: " .. tostring(TapSimReborn.remoteCount), TextColor3 = C.acc, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left }, banner)
 
 	local right = mk("Frame", { Size = UDim2.new(1, -145, 1, 0), Position = UDim2.new(0, 145, 0, 0), BackgroundTransparency = 1 }, win)
 	local hdr = mk("Frame", { Size = UDim2.new(1, 0, 0, 42), BackgroundTransparency = 1 }, right)
@@ -974,9 +1386,14 @@ local function buildUI()
 	mk("TextLabel", { Size = UDim2.new(1, -102, 0, 20), Position = UDim2.new(0, 94, 0, 48), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = "Unified UI • Tap '-' to minimize to floating pill", TextColor3 = C.sub, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Right }, right)
 	local holder = mk("Frame", { Size = UDim2.new(1, -20, 1, -76), Position = UDim2.new(0, 10, 0, 72), BackgroundTransparency = 1 }, right)
 
-	local pages, tBtns, toggleSyncs, dropSyncs = {}, {}, {}, {}
+	local pages, tBtns, toggleSyncs, dropSyncs, closeAllDrops = {}, {}, {}, {}, {}
+	local function collapseDrops(except)
+		for _, fn in ipairs(closeAllDrops) do fn(except) end
+	end
+
 	local function setTab(name)
 		TapSimReborn.activeTab = name
+		collapseDrops(nil)
 		if TapSimReborn.minimized then setMinimized(false) end
 		badge.Text = name
 		for k, p in pairs(pages) do p.Visible = (k == name) end
@@ -1034,34 +1451,110 @@ local function buildUI()
 		table.insert(TapSimReborn.searchItems, { tab = tab, row = row, txt = string.lower(text) })
 	end
 
+	local function customToggle(parent, tab, subTab, text, initialVal, activeCol, onChanged)
+		local row = mk("Frame", { Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1 }, parent)
+		mk("TextLabel", { Size = UDim2.new(1, -42, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = text, TextColor3 = C.txt, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left }, row)
+		local pill = uiRound(mk("TextButton", { Size = UDim2.new(0, 34, 0, 18), Position = UDim2.new(1, -34, 0.5, -9), Text = "" }, row), 9)
+		local knob = uiRound(mk("Frame", { Size = UDim2.new(0, 12, 0, 12), BackgroundColor3 = Color3.fromRGB(248, 248, 248) }, pill), 6)
+		local val = initialVal == true
+		local onCol = activeCol or C.acc
+		local function sync(inst)
+			local col, pos = val and onCol or C.off, val and UDim2.new(1, -15, 0.5, -6) or UDim2.new(0, 3, 0.5, -6)
+			if inst then pill.BackgroundColor3, knob.Position = col, pos
+			else tween(pill, 0.14, { BackgroundColor3 = col }); tween(knob, 0.14, { Position = pos }) end
+		end
+		sync(true)
+		track(pill.MouseButton1Click:Connect(function()
+			val = not val
+			sync(false)
+			if onChanged then onChanged(val) end
+		end))
+		table.insert(TapSimReborn.searchItems, { tab = tab, subTab = subTab, row = row, txt = string.lower(text) })
+	end
+
 	local function drop(c, tab, text, key, opts, onChanged)
-		local box = uiStroke(uiRound(mk("TextButton", { Size = UDim2.new(1, 0, 0, 24), BackgroundColor3 = C.inp, Text = "" }, c), 6), C.brd, 1)
-		mk("TextLabel", { Size = UDim2.new(0.48, 0, 1, 0), Position = UDim2.new(0, 7, 0, 0), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = text, TextColor3 = C.sub, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left }, box)
-		local vl = mk("TextLabel", { Size = UDim2.new(0.52, -8, 1, 0), Position = UDim2.new(0.48, 0, 0, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextColor3 = C.acc, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Right }, box)
-		local curOpts, idx = opts, 1
-		for i, v in ipairs(curOpts) do if v == TapSimReborn.cfg[key] then idx = i; break end end
+		local wrap = mk("Frame", { Size = UDim2.new(1, 0, 0, 26), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, c)
+		mk("UIListLayout", { Padding = UDim.new(0, 4) }, wrap)
+
+		local box = uiStroke(uiRound(mk("TextButton", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = C.inp, Text = "", AutoButtonColor = false }, wrap), 6), C.brd, 1)
+		mk("TextLabel", { Size = UDim2.new(0.46, 0, 1, 0), Position = UDim2.new(0, 8, 0, 0), BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = text, TextColor3 = C.txt, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Left }, box)
+		local vl = mk("TextLabel", { Size = UDim2.new(0.54, -8, 1, 0), Position = UDim2.new(0.46, 0, 0, 0), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextColor3 = C.acc, TextSize = 10, TextXAlignment = Enum.TextXAlignment.Right }, box)
+
+		local listBox = mk("ScrollingFrame", {
+			Size = UDim2.new(1, 0, 0, 0), BackgroundTransparency = 1, BorderSizePixel = 0,
+			ScrollBarThickness = 2, ScrollBarImageColor3 = C.acc, CanvasSize = UDim2.new(0, 0, 0, 0),
+			ClipsDescendants = true, Visible = false
+		}, wrap)
+		mk("UIListLayout", { Padding = UDim.new(0, 4) }, listBox)
+
+		local curOpts, isOpen = opts or {}, false
+		local function arrow() return isOpen and " ^" or " v" end
+
+		local function setOpen(state)
+			isOpen = state
+			listBox.Visible = state
+			vl.Text = tostring(TapSimReborn.cfg[key] or "None") .. arrow()
+		end
+
+		table.insert(closeAllDrops, function(except)
+			if except ~= wrap and isOpen then setOpen(false) end
+		end)
+
+		local function rebuildItems()
+			for _, ch in ipairs(listBox:GetChildren()) do
+				if ch:IsA("TextButton") then ch:Destroy() end
+			end
+			for _, optVal in ipairs(curOpts) do
+				local sel = (optVal == TapSimReborn.cfg[key])
+				local optBtn = uiStroke(uiRound(mk("TextButton", {
+					Size = UDim2.new(1, -2, 0, 24), BackgroundColor3 = C.opt,
+					Font = sel and Enum.Font.GothamBold or Enum.Font.Gotham,
+					Text = tostring(optVal), TextColor3 = sel and C.acc or C.txt, TextSize = 10
+				}, listBox), 6), sel and C.acc or C.brd, 1)
+				track(optBtn.MouseButton1Click:Connect(function()
+					TapSimReborn.cfg[key] = optVal
+					setOpen(false)
+					if dropSyncs[key] then for _, fn in ipairs(dropSyncs[key]) do fn() end end
+					if onChanged then onChanged(optVal) end
+				end))
+			end
+			local totalH = (#curOpts * 28)
+			listBox.CanvasSize = UDim2.new(0, 0, 0, totalH)
+			listBox.Size = UDim2.new(1, 0, 0, math.min(totalH, 138))
+		end
+
 		local function refresh()
-			if #curOpts == 0 then vl.Text = "None v"; return end
-			for i, v in ipairs(curOpts) do if v == TapSimReborn.cfg[key] then idx = i; break end end
-			vl.Text = tostring(TapSimReborn.cfg[key]) .. " v"
+			if #curOpts == 0 then
+				vl.Text = "None" .. arrow()
+				rebuildItems()
+				return
+			end
+			local found = false
+			for _, v in ipairs(curOpts) do if v == TapSimReborn.cfg[key] then found = true; break end end
+			if not found then TapSimReborn.cfg[key] = curOpts[1] end
+			vl.Text = tostring(TapSimReborn.cfg[key]) .. arrow()
+			rebuildItems()
 		end
-		local function sync(notify)
-			if #curOpts == 0 then vl.Text = "None v"; return end
-			if idx > #curOpts then idx = 1 end
-			TapSimReborn.cfg[key] = curOpts[idx]
-			if dropSyncs[key] then for _, fn in ipairs(dropSyncs[key]) do fn() end else vl.Text = tostring(curOpts[idx]) .. " v" end
-			if notify and onChanged then onChanged(TapSimReborn.cfg[key]) end
-		end
+
 		dropSyncs[key] = dropSyncs[key] or {}
 		table.insert(dropSyncs[key], refresh)
-		sync(false)
-		track(box.MouseButton1Click:Connect(function() if #curOpts > 0 then idx = (idx % #curOpts) + 1; sync(true) end end))
-		table.insert(TapSimReborn.searchItems, { tab = tab, row = box, txt = string.lower(text) })
+		refresh()
+
+		track(box.MouseButton1Click:Connect(function()
+			if #curOpts == 0 then return end
+			local nextState = not isOpen
+			if nextState then collapseDrops(wrap) end
+			setOpen(nextState)
+		end))
+
+		table.insert(TapSimReborn.searchItems, { tab = tab, row = wrap, txt = string.lower(text) })
 		return {
 			setOptions = function(newOpts, pref, notify)
-				curOpts, idx = newOpts or {}, 1
-				if pref ~= nil then for i, v in ipairs(curOpts) do if v == pref then idx = i; break end end end
-				sync(notify == true)
+				curOpts = newOpts or {}
+				if pref ~= nil then TapSimReborn.cfg[key] = pref elseif #curOpts > 0 then TapSimReborn.cfg[key] = curOpts[1] end
+				setOpen(false)
+				if dropSyncs[key] then for _, fn in ipairs(dropSyncs[key]) do fn() end else refresh() end
+				if notify and onChanged then onChanged(TapSimReborn.cfg[key]) end
 			end
 		}
 	end
@@ -1091,10 +1584,18 @@ local function buildUI()
 			task.delay(0.12, function() if b.Parent then tween(b, 0.12, { BackgroundColor3 = C.inp }) end end)
 			if cb then task.spawn(cb) end
 		end))
+		return b
 	end
 
 	local function lbl(c, text, h, auto)
 		return mk("TextLabel", { Size = UDim2.new(1, 0, 0, h or 44), AutomaticSize = auto and Enum.AutomaticSize.Y or Enum.AutomaticSize.None, BackgroundTransparency = 1, Font = Enum.Font.Gotham, Text = text, TextColor3 = C.sub, TextSize = 10, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top }, c)
+	end
+
+	local function subSectionHeader(parent, title)
+		return mk("TextLabel", {
+			Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
+			Text = title, TextColor3 = C.acc, TextSize = 9, TextXAlignment = Enum.TextXAlignment.Left
+		}, parent)
 	end
 
 	-- [MAIN]
@@ -1105,11 +1606,11 @@ local function buildUI()
 	toggle(cM1, "Main", "Auto Equip Best", "autoEquip", onAutoEquipToggled)
 
 	local cM2 = card("Main", "Right", "System")
-	local inf = lbl(cM2, "Status: Ready\nDetected Remotes: " .. tostring(TapSimReborn.remoteCount) .. "/10", 30)
+	local inf = lbl(cM2, "Status: Ready\nDetected Remotes: " .. tostring(TapSimReborn.remoteCount) .. "/10\nMax Hatch: " .. tostring(getMaxHatchCount()) .. "x", 42)
 	btn(cM2, "Manual Re-Scan Remotes", function()
-		clearCaches(); scanRemotes(); pcall(findTapSeqTargets)
-		bVer.Text = "v3.5 • Remotes: " .. tostring(TapSimReborn.remoteCount)
-		inf.Text = "Status: Re-scanned\nDetected Remotes: " .. tostring(TapSimReborn.remoteCount) .. "/10"
+		clearCaches(); scanRemotes(); pcall(findTapSeqTargets); pcall(getMyPetsTable)
+		bVer.Text = "v3.7 • Remotes: " .. tostring(TapSimReborn.remoteCount)
+		inf.Text = "Status: Re-scanned\nDetected Remotes: " .. tostring(TapSimReborn.remoteCount) .. "/10\nMax Hatch: " .. tostring(getMaxHatchCount()) .. "x"
 	end)
 
 	-- [FARM]
@@ -1150,13 +1651,117 @@ local function buildUI()
 	end)
 	eggDrop = drop(cP1, "Pets", "Select Egg", "egg", getEggs(TapSimReborn.cfg.hatchWorld, TapSimReborn.cfg.hatchIsland), function() eggCache.name, eggCache.part = nil, nil end)
 	drop(cP1, "Pets", "Hatch Mode", "hatchMode", { "Single", "Max" })
+	lbl(cP1, "Max Hatch: 3 Egg (Free) • otomatis 8 Egg jika punya GamePass.", 28)
 
-	local cP2 = card("Pets", "Right", "Pet Management")
-	toggle(cP2, "Pets", "Auto Equip Best", "autoEquip", onAutoEquipToggled)
-	drop(cP2, "Pets", "Equip Mode", "equipMode", { "Money", "Luck", "Diamond" }, function() if TapSimReborn.cfg.autoEquip then doEquipBest() end end)
-	btn(cP2, "Equip Best Now", doEquipBest)
-	toggle(cP2, "Pets", "Auto Delete Junk", "autoDelete")
-	drop(cP2, "Pets", "Delete Rarity", "delRarity", { "Common", "Common, Rare", "Common, Rare, Epic" })
+	local cP1B = card("Pets", "Left", "Auto Equip Best")
+	toggle(cP1B, "Pets", "Auto Equip Best", "autoEquip", onAutoEquipToggled)
+	drop(cP1B, "Pets", "Equip Mode", "equipMode", { "Money", "Luck", "Diamond" }, function() if TapSimReborn.cfg.autoEquip then doEquipBest() end end)
+	btn(cP1B, "Equip Best Now", doEquipBest)
+
+	-- [PETS - RIGHT: UNIVERSAL AUTO LOCK & AUTO DELETE]
+	local cP2 = card("Pets", "Right", "Auto Lock & Delete (All Players)")
+	local petStatusLbl = uiRound(mk("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 22), BackgroundColor3 = C.inp, Font = Enum.Font.GothamMedium,
+		Text = "Pets: Scanning... | Status: Idle", TextColor3 = C.txt, TextSize = 10
+	}, cP2), 5)
+
+	btn(cP2, "Run Lock & Delete Now", function()
+		TapSimReborn.petManager.statusText = "Running Manual..."
+		pcall(runAutoLockStep, true)
+		pcall(runAutoDeleteStep, true)
+		TapSimReborn.petManager.statusText = "Idle"
+	end)
+
+	local subTabBar = uiRound(mk("Frame", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = C.opt }, cP2), 6)
+	local lockSubBtn = uiRound(mk("TextButton", {
+		Size = UDim2.new(0.5, -3, 1, -4), Position = UDim2.new(0, 2, 0, 2),
+		BackgroundColor3 = C.acc, Font = Enum.Font.GothamBold, Text = "Auto Lock",
+		TextColor3 = C.txt, TextSize = 10
+	}, subTabBar), 5)
+	local delSubBtn = uiRound(mk("TextButton", {
+		Size = UDim2.new(0.5, -3, 1, -4), Position = UDim2.new(0.5, 1, 0, 2),
+		BackgroundColor3 = C.inp, Font = Enum.Font.GothamBold, Text = "Auto Delete",
+		TextColor3 = C.sub, TextSize = 10
+	}, subTabBar), 5)
+
+	local lockSection = mk("Frame", { Size = UDim2.new(1, 0, 0, 10), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Visible = true }, cP2)
+	mk("UIListLayout", { Padding = UDim.new(0, 5) }, lockSection)
+
+	local delSection = mk("Frame", { Size = UDim2.new(1, 0, 0, 10), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, Visible = false }, cP2)
+	mk("UIListLayout", { Padding = UDim.new(0, 5) }, delSection)
+
+	local function setPetSubTab(mode)
+		TapSimReborn.activePetSubTab = mode
+		local isLock = (mode == "Lock")
+		lockSection.Visible = isLock
+		delSection.Visible = not isLock
+		tween(lockSubBtn, 0.14, { BackgroundColor3 = isLock and C.acc or C.inp, TextColor3 = isLock and C.txt or C.sub })
+		tween(delSubBtn, 0.14, { BackgroundColor3 = (not isLock) and C.acc or C.inp, TextColor3 = (not isLock) and C.txt or C.sub })
+	end
+
+	track(lockSubBtn.MouseButton1Click:Connect(function() setPetSubTab("Lock") end))
+	track(delSubBtn.MouseButton1Click:Connect(function() setPetSubTab("Delete") end))
+
+	-- Sub-Tab: Auto Lock
+	local pm = TapSimReborn.petManager
+	customToggle(lockSection, "Pets", "Lock", "Enable Auto Lock", pm.autoLock.enabled, C.acc, function(v)
+		pm.autoLock.enabled = v
+	end)
+	subSectionHeader(lockSection, "VARIAN & MUTASI (AUTO LOCK)")
+	for _, vName in ipairs({ "Golden", "Diamond", "Rainbow", "All Mutated" }) do
+		customToggle(lockSection, "Pets", "Lock", "Lock " .. vName, pm.autoLock.variants[vName], C.acc, function(v)
+			pm.autoLock.variants[vName] = v
+		end)
+	end
+	subSectionHeader(lockSection, "SEMUA RARITY (AUTO LOCK)")
+	for _, rName in ipairs(PET_RARITIES) do
+		customToggle(lockSection, "Pets", "Lock", "Lock " .. rName, pm.autoLock.rarities[rName], C.acc, function(v)
+			pm.autoLock.rarities[rName] = v
+		end)
+	end
+
+	-- Sub-Tab: Auto Delete
+	customToggle(delSection, "Pets", "Delete", "Enable Auto Delete", pm.autoDelete.enabled, C.acc, function(v)
+		pm.autoDelete.enabled = v
+	end)
+	customToggle(delSection, "Pets", "Delete", "Protect Enchanted Pets", pm.autoDelete.protectEnchanted, C.grn, function(v)
+		pm.autoDelete.protectEnchanted = v
+	end)
+	subSectionHeader(delSection, "VARIAN & MUTASI (AUTO DELETE)")
+	for _, vName in ipairs({ "Normal", "Golden", "Diamond", "Rainbow", "All Mutated" }) do
+		customToggle(delSection, "Pets", "Delete", "Delete " .. vName, pm.autoDelete.variants[vName], C.acc, function(v)
+			pm.autoDelete.variants[vName] = v
+		end)
+	end
+	subSectionHeader(delSection, "SEMUA RARITY (AUTO DELETE)")
+	for _, rName in ipairs(PET_RARITIES) do
+		customToggle(delSection, "Pets", "Delete", "Delete " .. rName, pm.autoDelete.rarities[rName], C.acc, function(v)
+			pm.autoDelete.rarities[rName] = v
+		end)
+	end
+
+	loop(function()
+		while TapSimReborn.running do
+			if petStatusLbl.Parent then
+				local pets = getMyPetsTable()
+				if pets then
+					local totalCount, lockedCount = 0, 0
+					for uuid, p in pairs(pets) do
+						if type(uuid) == "string" and type(p) == "table" then
+							totalCount = totalCount + 1
+							if rawget(p, "Locked") == true then
+								lockedCount = lockedCount + 1
+							end
+						end
+					end
+					petStatusLbl.Text = string.format("Pets: %d | Locked: %d | %s", totalCount, lockedCount, pm.statusText)
+				else
+					petStatusLbl.Text = "Menunggu data inventory player..."
+				end
+			end
+			task.wait(1)
+		end
+	end)
 
 	-- [MACHINES]
 	local cMc1 = card("Machines", "Left", "Golden Machine")
@@ -1195,21 +1800,41 @@ local function buildUI()
 	-- [STATS]
 	local stLbl = lbl(card("Stats", "Left", "Session Tracker"), "Taps: 0\nEggs: 0\nCrafts: 0\nTreasures: 0\nRebirths: 0\nUptime: 0 min", 88)
 	local cSt2 = card("Stats", "Right", "Player Stats (Live)")
-	local lvLbl = lbl(cSt2, "Membaca stat...", 14, true)
-	btn(cSt2, "Rescan Stats", discoverStats)
-	btn(cSt2, "Deep Scan (GC)", deepScanGC)
-	btn(cSt2, "Reset +Delta", function() table.clear(statBase) end)
+	local lvLbl = lbl(cSt2, "Membaca stat...", 16, true)
 
+	local function refreshStatsUI()
+		if not lvLbl.Parent then return end
+		local ok, txt = pcall(getStatText, nil, "\n")
+		lvLbl.Text = ok and txt or "Gagal membaca stat."
+	end
+
+	btn(cSt2, "Rescan Stats", function()
+		if lvLbl.Parent then lvLbl.Text = "Memindai stat..." end
+		pcall(discoverStats)
+		refreshStatsUI()
+	end)
+	btn(cSt2, "Deep Scan (GC)", function()
+		if lvLbl.Parent then lvLbl.Text = "Memindai memori (GC)..." end
+		pcall(discoverStats)
+		pcall(deepScanGC)
+		refreshStatsUI()
+	end)
+	btn(cSt2, "Reset +Delta", function()
+		table.clear(statBase)
+		refreshStatsUI()
+	end)
+
+	refreshStatsUI()
 	loop(function()
 		local n = 0
 		while TapSimReborn.running do
 			n = n + 1
-			if #statEntries == 0 and n % 10 == 1 then pcall(discoverStats) end
+			if #statEntries == 0 and n % 5 == 1 then pcall(discoverStats) end
 			if stLbl.Parent then
 				local s = TapSimReborn.stats
 				stLbl.Text = string.format("Taps: %d\nEggs: %d\nCrafts: %d\nTreasures: %d\nRebirths: %d\nUptime: %d min", s.taps, s.eggs, s.crafts, s.treasures, s.rebirths, math.floor((os.time() - s.start) / 60))
 			end
-			if lvLbl.Parent then lvLbl.Text = getStatText(nil, "\n") end
+			refreshStatsUI()
 			task.wait(1)
 		end
 	end)
@@ -1230,13 +1855,21 @@ local function buildUI()
 			setTab(TapSimReborn.activeTab)
 			return
 		end
-		local first = nil
+		local firstTab, firstSubTab = nil, nil
 		for _, it in ipairs(TapSimReborn.searchItems) do
 			local ok = string.find(it.txt, q, 1, true) ~= nil
 			it.row.Visible = ok
-			if ok and not first then first = it.tab end
+			if ok and not firstTab then
+				firstTab = it.tab
+				firstSubTab = it.subTab
+			end
 		end
-		if first then setTab(first) end
+		if firstTab then
+			setTab(firstTab)
+			if firstTab == "Pets" and firstSubTab then
+				setPetSubTab(firstSubTab)
+			end
+		end
 	end))
 
 	setTab("Main")
@@ -1248,6 +1881,7 @@ function TapSimReborn.init()
 	pcall(findTapSeqTargets)
 	pcall(installTapGuard)
 	pcall(discoverStats)
+	pcall(getMyPetsTable)
 	buildUI()
 	startLoops()
 end
@@ -1258,6 +1892,7 @@ function TapSimReborn.detach()
 	table.clear(TapSimReborn.conns)
 	for _, t in ipairs(TapSimReborn.threads) do pcall(task.cancel, t) end
 	table.clear(TapSimReborn.threads)
+	TapSimReborn.cachedPets = nil
 	if markerPart then pcall(function() markerPart:Destroy() end); markerPart = nil end
 	if gui then gui:Destroy(); gui = nil end
 end
